@@ -1,0 +1,373 @@
+-- Core: namespace, saved variables, event dispatch, internal messages, shared helpers, slash commands.
+local addonName, ns = ...
+
+ns.name = addonName
+ns.title = "Stack Your Buffs"
+local log = ns.Logger("Core")
+
+local DB_DEFAULTS = {
+    version = 1,
+    settings = {
+        -- look
+        iconSize = 40,
+        scale = 1.0,
+        point = { "TOP", "TOP", 0, -150 },   -- anchor on UIParent: point, relativePoint, x, y
+        askPoint = nil,                      -- nil = under the main row
+        locked = true,
+        -- alerts
+        sound = true,        -- one sound when a buff falls off, enters its final warning, or food is ready to eat
+        bigText = true,      -- center-screen text for the important ones (bedroll final warning, buff lost)
+        chat = true,         -- one chat line per event
+        -- warning windows (minutes): "soon" = icon appears quietly, "final" = sound + chat
+        bedrollLead = 10,
+        bedrollFinal = 3,    -- the user asked for at least 3 min warning before the bedroll falls off
+        foodLead = 3,
+        foodFinal = 1,
+        buffLead = 5,        -- class and weapon buffs: never more than 25% of the buff's duration
+        buffFinal = 1,
+        -- when to stay quiet
+        hideXPInTowns = true,    -- food and bedroll reminders wait until you leave inns and cities
+        hideShortInTowns = true, -- buffs under 10 min don't nag in inns and cities
+        foodAtMaxLevel = false,  -- Well Fed reminders at the level cap (no XP bonus there)
+        noFoodWarning = false,   -- show the food icon even when you have no Well Fed food in your bags
+        -- party
+        partyBuffs = true,       -- group buffs go to who needs them: Thorns on the tank, Intellect/Spirit on mana users
+        askMode = "whisper",     -- whisper | party | off
+        askCooldown = 60,        -- seconds between two requests for the same buff
+        askWhisper = "Hi! Could I get %s please? :)",
+        askParty = "Could someone buff me with %s please? :)",
+        -- other buffs you get (camp, elixirs, world buffs...): default watch mode
+        watchOthers = "chat",    -- off | chat | icon
+        watchMinMinutes = 5,     -- only buffs lasting at least this long are watched
+    },
+}
+
+local CHAR_DEFAULTS = {
+    families = {},  -- [familyKey] = true/false: overrides the family's default on/off
+    prefer = {},    -- [groupKey] = familyKey last cast/chosen (paladin aura, hunter aspect, shaman imbue...)
+    watch = {},     -- [auraName] = "off" | "chat" | "icon" for other buffs
+    seen = {},      -- [auraName] = { icon, duration, spellId, last } other long buffs seen on this character
+    stats = { lost = 0, warned = 0 },
+}
+
+local function ApplyDefaults(target, defaults)
+    for k, v in pairs(defaults) do
+        if target[k] == nil then
+            if type(v) == "table" then
+                target[k] = {}
+                ApplyDefaults(target[k], v)
+            else
+                target[k] = v
+            end
+        elseif type(v) == "table" and type(target[k]) == "table" then
+            ApplyDefaults(target[k], v)
+        end
+    end
+end
+
+---------------------------------------------------------------------------
+-- Events
+---------------------------------------------------------------------------
+local eventFrame = CreateFrame("Frame")
+local handlers = {}
+local QUIET_EVENTS = {   -- too frequent to log each time; their handlers log what matters
+    UNIT_AURA = true, BAG_UPDATE = true, BAG_UPDATE_DELAYED = true, GET_ITEM_INFO_RECEIVED = true,
+    UNIT_INVENTORY_CHANGED = true, SPELL_UPDATE_COOLDOWN = true, BAG_UPDATE_COOLDOWN = true,
+    GROUP_ROSTER_UPDATE = true, UNIT_SPELLCAST_SUCCEEDED = true, PLAYER_FLAGS_CHANGED = true,
+    UNIT_FLAGS = true, UNIT_CONNECTION = true, PLAYER_XP_UPDATE = true,
+}
+
+-- Register a handler. Unknown events (API differences between clients) are logged and skipped instead of erroring.
+function ns.On(event, fn)
+    if not handlers[event] then
+        local ok, err = pcall(eventFrame.RegisterEvent, eventFrame, event)
+        if not ok then
+            log.warn("Event %s not available on this client, handler skipped: %s", event, err)
+            return false
+        end
+        handlers[event] = {}
+    end
+    table.insert(handlers[event], fn)
+    return true
+end
+
+eventFrame:SetScript("OnEvent", function(_, event, ...)
+    local list = handlers[event]
+    if not list then return end
+    if not QUIET_EVENTS[event] then
+        log.debug("Event %s (%s, %s)", event, tostring((...)), tostring((select(2, ...))))
+    end
+    for i = 1, #list do
+        ns.SafeCall("Event:" .. event, list[i], event, ...)
+    end
+end)
+
+-- Internal messages between modules: ns.Listen("REEVALUATE", fn); ns.Fire("REEVALUATE", ...)
+local listeners = {}
+function ns.Listen(msg, fn)
+    listeners[msg] = listeners[msg] or {}
+    table.insert(listeners[msg], fn)
+end
+function ns.Fire(msg, ...)
+    local list = listeners[msg]
+    if not list then return end
+    for i = 1, #list do ns.SafeCall("Msg:" .. msg, list[i], ...) end
+end
+
+---------------------------------------------------------------------------
+-- Helpers
+---------------------------------------------------------------------------
+local function StripColors(text)
+    return (tostring(text):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+end
+ns.StripColors = StripColors
+
+-- Chat message for the user; also recorded in the log.
+function ns.Print(msg, ...)
+    if select("#", ...) > 0 then msg = msg:format(...) end
+    print("|cff66ccffStack Your Buffs|r: " .. msg)
+    log.info("Chat: %s", StripColors(msg))
+end
+
+local timers = {}
+-- Run fn once after `delay` seconds of quiet; repeated calls restart the wait.
+function ns.Debounce(key, delay, fn)
+    if timers[key] then timers[key]:Cancel() end
+    timers[key] = C_Timer.NewTimer(delay, function()
+        timers[key] = nil
+        ns.SafeCall("Debounce:" .. key, fn)
+    end)
+end
+
+-- C_Timer.After with errors logged.
+function ns.After(delay, label, fn)
+    C_Timer.After(delay, function() ns.SafeCall(label, fn) end)
+end
+
+-- Secret values: in combat (and in some instances) the client hands addons values Lua may not compare or do
+-- arithmetic on. These return nil for them so the rest of the code can treat "secret" as "unknown".
+local function IsSecret(v) return issecretvalue ~= nil and issecretvalue(v) == true end
+ns.IsSecret = IsSecret
+function ns.Value(v)
+    if v ~= nil and not IsSecret(v) then return v end
+    return nil
+end
+function ns.Num(v)
+    if v == nil or IsSecret(v) or type(v) ~= "number" then return nil end
+    return v
+end
+-- pcall(fn, ...) returning the first value when the call worked and the value is readable.
+function ns.Read(fn, ...)
+    if type(fn) ~= "function" then return nil end
+    local ok, v = pcall(fn, ...)
+    if not ok then return nil end
+    return ns.Value(v)
+end
+function ns.Yes(fn, ...)
+    local v = ns.Read(fn, ...)
+    return v == true or v == 1
+end
+
+-- Whether the client currently hides aura data from addons (Forever: in combat, and in dungeons/battlegrounds).
+function ns.AurasSecret()
+    local fn = C_Secrets and C_Secrets.ShouldAurasBeSecret
+    if not fn then return false end
+    local ok, v = pcall(fn)
+    return ok and ns.Value(v) == true
+end
+
+-- Protected-action lockdown (secure buttons can't change in combat).
+function ns.InLockdown()
+    local fn = InCombatLockdown or (C_RestrictedActions and C_RestrictedActions.InCombatLockdown)
+    return fn ~= nil and ns.Read(fn) == true
+end
+function ns.InCombat() return ns.InLockdown() or ns.Yes(UnitAffectingCombat, "player") end
+
+-- Run fn now, or as soon as combat ends (latest call per key wins).
+local deferred, deferOrder = {}, {}
+function ns.AfterCombat(key, fn)
+    if not ns.InLockdown() then return ns.SafeCall("AfterCombat:" .. key, fn) end
+    if not deferred[key] then deferOrder[#deferOrder + 1] = key end
+    deferred[key] = fn
+end
+local function RunDeferred()
+    local order = deferOrder
+    deferOrder = {}
+    for _, key in ipairs(order) do
+        local fn = deferred[key]
+        deferred[key] = nil
+        if fn then ns.SafeCall("AfterCombat:" .. key, fn) end
+    end
+end
+
+function ns.Clock(s)
+    s = math.max(0, math.floor((s or 0) + 0.5))
+    if s >= 3600 then return ("%d:%02d:%02d"):format(math.floor(s / 3600), math.floor(s / 60) % 60, s % 60) end
+    return ("%d:%02d"):format(math.floor(s / 60), s % 60)
+end
+-- Compact time for under an icon: 1h05, 12m, 0:45
+function ns.Short(s)
+    s = math.max(0, math.floor((s or 0) + 0.5))
+    if s >= 3600 then return ("%dh%02d"):format(math.floor(s / 3600), math.floor(s / 60) % 60) end
+    if s >= 600 then return ("%dm"):format(math.floor(s / 60)) end
+    return ("%d:%02d"):format(math.floor(s / 60), s % 60)
+end
+
+function ns.PlayerLevel() return ns.Num(ns.Read(UnitLevel, "player")) or 1 end
+function ns.MaxLevel()
+    local cap = ns.Num(ns.Read(GetMaxPlayerLevel)) or 60
+    return ns.PlayerLevel() >= cap
+end
+function ns.PlayerClass()
+    local ok, _, token = pcall(UnitClass, "player")
+    return ok and ns.Value(token) or "UNKNOWN"
+end
+
+-- Sounds: SOUNDKIT names with numeric fallbacks.
+local SOUNDS = {
+    lost  = { "RAID_WARNING", 8959 },
+    final = { "ALARM_CLOCK_WARNING_3", 12889 },
+    food  = { "READY_CHECK", 8960 },
+}
+function ns.Sound(kind)
+    if not ns.db.settings.sound then return end
+    local s = SOUNDS[kind]
+    if not s then return end
+    local id = (SOUNDKIT and SOUNDKIT[s[1]]) or s[2]
+    pcall(PlaySound, id, "Master")
+    log.debug("Sound %s (%s)", kind, tostring(id))
+end
+
+-- Center-screen text, like a raid warning (only for the important events).
+function ns.BigText(text, r, g, b)
+    if not ns.db.settings.bigText then return end
+    local frame = RaidWarningFrame
+    if frame and RaidNotice_AddMessage then
+        pcall(RaidNotice_AddMessage, frame, text, { r = r or 1, g = g or 0.8, b = b or 0.2 })
+    elseif UIErrorsFrame then
+        pcall(UIErrorsFrame.AddMessage, UIErrorsFrame, text, r or 1, g or 0.8, b or 0.2)
+    end
+end
+
+---------------------------------------------------------------------------
+-- Loading
+---------------------------------------------------------------------------
+ns.On("ADDON_LOADED", function(_, name)
+    if name ~= addonName then return end
+    ns.InitLog()
+    StackYourBuffsDB = StackYourBuffsDB or {}
+    ApplyDefaults(StackYourBuffsDB, DB_DEFAULTS)
+    StackYourBuffsCharDB = StackYourBuffsCharDB or {}
+    ApplyDefaults(StackYourBuffsCharDB, CHAR_DEFAULTS)
+    ns.db, ns.char = StackYourBuffsDB, StackYourBuffsCharDB
+    local lines, level = ns.LogStats()
+    log.info("Loaded v%s (log: %d lines, level %s)", C_AddOns and C_AddOns.GetAddOnMetadata
+        and tostring(C_AddOns.GetAddOnMetadata(addonName, "Version")) or "?", lines, level)
+    ns.Fire("LOADED")
+end)
+
+ns.On("PLAYER_LOGIN", function()
+    local _, build, _, toc = pcall(GetBuildInfo)
+    log.info("Login: %s level %d %s, build %s, interface %s, auras secret now: %s",
+        tostring(ns.Read(UnitName, "player")), ns.PlayerLevel(), ns.PlayerClass(), tostring(build), tostring(toc),
+        tostring(ns.AurasSecret()))
+    ns.Fire("LOGIN")
+end)
+
+ns.On("PLAYER_REGEN_ENABLED", function()
+    RunDeferred()
+    ns.Fire("COMBAT", false)
+end)
+ns.On("PLAYER_REGEN_DISABLED", function() ns.Fire("COMBAT", true) end)
+
+---------------------------------------------------------------------------
+-- Slash commands
+---------------------------------------------------------------------------
+local HELP = {
+    "/syb - options window",
+    "/syb status - what is tracked right now and why",
+    "/syb test - show a preview of every reminder for 20 s",
+    "/syb move | lock - drag the reminder rows",
+    "/syb reset - put the rows back in their default place",
+    "/syb unsnooze - bring back snoozed and hidden reminders",
+    "/syb sound | bigtext | chat - toggle alerts",
+    "/syb bedroll <minutes> - bedroll early warning (final warning stays at 3 min)",
+    "/syb ask whisper|party|off - how buff requests are sent",
+    "/syb party on|off - group buffs on the members who need them (Thorns on the tank, Intellect on mana users)",
+    "/syb roles - who the addon thinks tanks, heals and deals damage, and why (worked out automatically)",
+    "/syb auras - list your current buffs (names, ids, time left)",
+    "/syb diag - check what this client supports",
+    "/syb log [n] | log level <lvl> | log echo [on|off] | log clear",
+}
+
+local function Toggle(key, label, rest)
+    local s = ns.db.settings
+    if rest == "on" then s[key] = true elseif rest == "off" then s[key] = false else s[key] = not s[key] end
+    ns.Print("%s: %s.", label, s[key] and "on" or "off")
+end
+
+SLASH_STACKYOURBUFFS1 = "/syb"
+SLASH_STACKYOURBUFFS2 = "/stackyourbuffs"
+SlashCmdList.STACKYOURBUFFS = function(input)
+    ns.SafeCall("Slash", function()
+        input = input or ""
+        log.info("Slash: /syb %s", input)
+        local cmd, rest = input:match("^(%S*)%s*(.-)$")
+        cmd = cmd:lower()
+        if cmd == "" or cmd == "options" or cmd == "config" then
+            ns.Fire("TOGGLE_OPTIONS")
+        elseif cmd == "status" then
+            ns.Fire("STATUS")
+        elseif cmd == "test" then
+            ns.Fire("TEST")
+        elseif cmd == "move" or cmd == "unlock" then
+            ns.Fire("SET_LOCKED", false)
+        elseif cmd == "lock" then
+            ns.Fire("SET_LOCKED", true)
+        elseif cmd == "reset" then
+            ns.db.settings.point = { "TOP", "TOP", 0, -150 }
+            ns.db.settings.askPoint = nil
+            ns.Fire("LAYOUT")
+            ns.Print("Reminder rows moved back to their default place.")
+        elseif cmd == "unsnooze" then
+            ns.Fire("UNSNOOZE")
+        elseif cmd == "sound" then
+            Toggle("sound", "Sounds", rest)
+        elseif cmd == "bigtext" then
+            Toggle("bigText", "Center-screen text", rest)
+        elseif cmd == "chat" then
+            Toggle("chat", "Chat lines", rest)
+        elseif cmd == "bedroll" then
+            local n = tonumber(rest)
+            if n and n >= ns.db.settings.bedrollFinal and n <= 60 then
+                ns.db.settings.bedrollLead = n
+                ns.Print("Bedroll early warning at %d min left (final warning at %d min).", n, ns.db.settings.bedrollFinal)
+                ns.Fire("REEVALUATE", "setting")
+            else
+                ns.Print("Usage: /syb bedroll <%d-60>. Now %d min.", ns.db.settings.bedrollFinal, ns.db.settings.bedrollLead)
+            end
+        elseif cmd == "party" then
+            Toggle("partyBuffs", "Group buffs on the members who need them", rest)
+            ns.Rules.Refresh("partyBuffs")
+        elseif cmd == "roles" or cmd == "tank" then
+            ns.Print(ns.Roles.Describe())
+        elseif cmd == "ask" then
+            if rest == "whisper" or rest == "party" or rest == "off" then
+                ns.db.settings.askMode = rest
+                ns.Print("Buff requests: %s.", rest)
+                ns.Fire("REEVALUATE", "setting")
+            else
+                ns.Print("Buff requests are sent by: %s. Use /syb ask whisper|party|off.", ns.db.settings.askMode)
+            end
+        elseif cmd == "auras" then
+            ns.Fire("DUMP_AURAS")
+        elseif cmd == "diag" then
+            ns.Fire("DIAG")
+        elseif cmd == "log" then
+            ns.LogCommand(rest)
+        else
+            ns.Print("Commands:")
+            for _, line in ipairs(HELP) do print("  " .. line) end
+        end
+    end)
+end

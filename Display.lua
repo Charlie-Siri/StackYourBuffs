@@ -1,0 +1,424 @@
+-- Display: the reminder row. One icon per reminder, centered near the top of the screen, empty when all is well.
+--   soon     gold border, slow pulse, timer          final   orange border, fast pulse, timer
+--   missing  red border, strong pulse               low     blue border (bedroll below 3/3)
+--   frozen   dimmed, no pulse (buffs can't be read here; timers are estimates)
+-- Left-click fixes it (secure button: casts the buff, eats the food, unrolls the bag, applies the poison).
+-- Right-click snoozes 10 min, shift+right-click hides it until the buff is back. Secure buttons can't change in
+-- combat: the row only rebuilds out of combat; timers keep counting.
+local addonName, ns = ...
+local log = ns.Logger("Display")
+local D = ns.Data
+
+local Disp = { buttons = {}, shown = {} }
+ns.Display = Disp
+
+local POOL = 12
+local GAP = 6
+local COLORS = {
+    soon = { 1, 0.82, 0 }, final = { 1, 0.45, 0 }, missing = { 1, 0.15, 0.15 }, low = { 0.35, 0.65, 1 },
+    frozen = { 0.5, 0.5, 0.5 },
+}
+local PULSE = { soon = 1.6, final = 0.5, missing = 0.8, low = 1.6 }
+
+local holder = CreateFrame("Frame", "StackYourBuffsRow", UIParent)
+holder:SetSize(1, 1)
+holder:SetFrameStrata("MEDIUM")
+holder:SetMovable(true)
+holder:SetClampedToScreen(true)
+Disp.holder = holder
+
+local frozenText = holder:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+frozenText:SetPoint("BOTTOM", holder, "TOP", 0, 4)
+
+-- move mode overlay
+local mover = CreateFrame("Frame", nil, UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+mover:SetFrameStrata("DIALOG")
+mover:EnableMouse(true)
+mover:RegisterForDrag("LeftButton")
+mover:Hide()
+if mover.SetBackdrop then
+    mover:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
+    mover:SetBackdropColor(0.1, 0.4, 0.7, 0.45)
+    mover:SetBackdropBorderColor(0.4, 0.8, 1, 0.9)
+end
+local moverText = mover:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+moverText:SetPoint("CENTER")
+moverText:SetText("Stack Your Buffs: drag to move, /syb lock when done")
+mover:SetScript("OnDragStart", function() if not ns.InLockdown() then holder:StartMoving() end end)
+mover:SetScript("OnDragStop", function()
+    holder:StopMovingOrSizing()
+    local point, _, relPoint, x, y = holder:GetPoint(1)
+    ns.db.settings.point = { point, relPoint, math.floor(x + 0.5), math.floor(y + 0.5) }
+    log.info("Row moved to %s/%s %d,%d", point, relPoint, x, y)
+end)
+
+---------------------------------------------------------------------------
+-- Buttons
+---------------------------------------------------------------------------
+local function ActionText(rec)
+    if rec.frozen then return nil end
+    local e = rec.entry
+    if rec.cast then
+        local on = rec.unit and rec.unit ~= "player" and rec.who and (" on " .. rec.who) or ""
+        return ("cast %s%s"):format(rec.cast.localName or rec.cast.name, on)
+    end
+    if rec.use then
+        if e.kind == "food" then
+            return ("eat %s (x%d)%s"):format(rec.use.name, rec.use.count or 1, rec.use.xp and ", +5% kill XP" or "")
+        elseif e.kind == "bedroll" then
+            return "unroll the Cozy Sleeping Bag (15 s), then lie on it: +1 stack per minute, 3/3 in 3 min"
+        else
+            return ("apply %s (x%d) to your %s"):format(rec.use.name, rec.use.count or 1,
+                rec.use.slot == 17 and "off hand" or "main hand")
+        end
+    end
+end
+
+local function StateLine(rec, now)
+    local remaining = rec.expires and (rec.expires - now)
+    if rec.state == "low" then
+        return ("%d/3 stacks (+%d%% XP), %s left. Lie on a bag to reach 3/3."):format(rec.stacks, rec.stacks,
+            ns.Clock(remaining)), 0.5, 0.75, 1
+    elseif rec.state == "missing" then
+        if rec.lostAt then return "Fell off.", 1, 0.3, 0.3 end
+        if rec.entry.kind == "food" and not rec.use then return "Not Well Fed, and no Well Fed food in your bags.", 1, 0.3, 0.3 end
+        return "Missing.", 1, 0.3, 0.3
+    elseif remaining then
+        local stacks = rec.stacks and (" (%d/3)"):format(rec.stacks) or ""
+        return ("Ends in %s%s%s."):format(rec.frozen and "about " or "", ns.Clock(remaining), stacks),
+            unpack(COLORS[rec.state] or COLORS.soon)
+    end
+    return rec.state, 1, 1, 1
+end
+
+local function ShowTooltip(button)
+    local rec = button.rec
+    if not rec or not GameTooltip then return end
+    local now = GetTime()
+    GameTooltip:SetOwner(button, "ANCHOR_BOTTOM")
+    GameTooltip:AddLine(rec.buffName or rec.entry.label, 1, 0.82, 0)
+    local text, r, g, b = StateLine(rec, now)
+    if rec.unit and rec.unit ~= "player" and rec.who then text = ("%s: %s"):format(rec.who, text) end
+    GameTooltip:AddLine(text, r, g, b, true)
+    if rec.tankName and rec.tankWhy then
+        GameTooltip:AddLine(("For the tank: %s (%s)."):format(rec.tankName, rec.tankWhy), 0.7, 0.85, 1, true)
+    elseif rec.entry.targets == "mana" and rec.targets then
+        GameTooltip:AddLine("For mana users in your group (healers first).", 0.7, 0.85, 1, true)
+    end
+    if rec.targets and #rec.targets > 1 then
+        local others = {}
+        for i = 2, #rec.targets do
+            local t = rec.targets[i]
+            others[#others + 1] = ("%s (%s)"):format(tostring(t.who), t.state == "missing" and "missing" or ns.Clock((t.remaining or 0)))
+        end
+        GameTooltip:AddLine("Next: " .. table.concat(others, ", "), 0.8, 0.8, 0.8, true)
+    end
+    if rec.frozen then
+        GameTooltip:AddLine("Buffs can't be read right now (" .. tostring(ns.Rules.frozenWhy or "?") ..
+            "): this is the last known state.", 0.7, 0.7, 0.7, true)
+    end
+    if rec.entry.kind == "food" and rec.use and rec.use.xp then
+        GameTooltip:AddLine("Nutritious food: +5% XP from kills while Well Fed.", 0.5, 1, 0.5, true)
+    end
+    local action = ActionText(rec)
+    if action then
+        GameTooltip:AddLine("Left-click: " .. action .. ".", 0.2, 1, 0.2, true)
+        if ns.Yes(IsMounted) and (rec.entry.kind == "bedroll" or rec.entry.kind == "food") then
+            GameTooltip:AddLine("Dismount first.", 1, 0.5, 0.2)
+        end
+        if rec.entry.kind == "bedroll" and ns.Yes(IsResting) then
+            GameTooltip:AddLine("The bag can't be unrolled in inns and cities.", 1, 0.5, 0.2, true)
+        end
+    elseif rec.entry.kind == "bedroll" and not rec.frozen then
+        if rec.use and rec.use.cooldown and rec.use.cooldown > 0 then
+            GameTooltip:AddLine(("Your bag is ready again in %s."):format(ns.Clock(rec.use.cooldown)), 0.8, 0.8, 0.8)
+        else
+            GameTooltip:AddLine("You have no Cozy Sleeping Bag: ask your group to unroll one.", 0.8, 0.8, 0.8, true)
+        end
+    elseif rec.entry.kind == "other" then
+        GameTooltip:AddLine("Watched buff: refresh it yourself (/syb options to change how it's watched).", 0.8, 0.8, 0.8, true)
+    end
+    GameTooltip:AddLine("Right-click: snooze 10 min. Shift+right-click: hide until the buff is back.", 0.6, 0.6, 0.6, true)
+    GameTooltip:Show()
+end
+
+local function CreateButton(i)
+    local b = CreateFrame("Button", "StackYourBuffsButton" .. i, holder, "SecureActionButtonTemplate")
+    b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    b:SetAttribute("useOnKeyDown", false)
+    b:Hide()
+
+    b.border = b:CreateTexture(nil, "BACKGROUND")
+    b.border:SetTexture("Interface\\Buttons\\WHITE8x8")
+    b.border:SetPoint("TOPLEFT", -2, 2)
+    b.border:SetPoint("BOTTOMRIGHT", 2, -2)
+
+    b.icon = b:CreateTexture(nil, "ARTWORK")
+    b.icon:SetAllPoints()
+    b.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+
+    b.glow = b:CreateTexture(nil, "OVERLAY")
+    b.glow:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
+    b.glow:SetBlendMode("ADD")
+    b.glow:SetPoint("CENTER")
+    b.pulse = b.glow:CreateAnimationGroup()
+    b.pulse:SetLooping("BOUNCE")
+    b.fade = b.pulse:CreateAnimation("Alpha")
+    b.fade:SetFromAlpha(0.15)
+    b.fade:SetToAlpha(1)
+    b.fade:SetDuration(0.8)
+
+    b.stacks = b:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
+    b.stacks:SetPoint("TOPRIGHT", -1, -2)
+
+    b.bar = CreateFrame("StatusBar", nil, b)
+    b.bar:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+    b.bar:SetPoint("TOPLEFT", b, "BOTTOMLEFT", 0, -3)
+    b.bar:SetPoint("TOPRIGHT", b, "BOTTOMRIGHT", 0, -3)
+    b.bar:SetHeight(3)
+    b.bar:SetMinMaxValues(0, 1)
+    b.barBg = b.bar:CreateTexture(nil, "BACKGROUND")
+    b.barBg:SetAllPoints()
+    b.barBg:SetColorTexture(0, 0, 0, 0.6)
+
+    b.text = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    b.text:SetPoint("TOP", b.bar, "BOTTOM", 0, -1)
+
+    b:SetScript("OnEnter", function(self) ns.SafeCall("tooltip", ShowTooltip, self) end)
+    b:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    b:SetScript("PostClick", function(self, mouse)
+        ns.SafeCall("click", function()
+            local rec = self.rec
+            if not rec then return end
+            local label = rec.buffName or rec.entry.label
+            if mouse == "RightButton" then
+                if IsShiftKeyDown() then ns.Rules.Hide(rec.key, label) else ns.Rules.Snooze(rec.key, 600, label) end
+            else
+                log.info("Clicked %s (%s): %s", rec.key, rec.state, tostring(ActionText(rec) or "no action"))
+                if not ActionText(rec) and not ns.InLockdown() then
+                    if rec.frozen then
+                        ns.Print("Buffs can't be read here (%s); nothing to do from the icon.", tostring(ns.Rules.frozenWhy))
+                    elseif rec.entry.kind == "food" then
+                        ns.Print("No Well Fed food in your bags. Cook or buy some: nutritious food gives +5% kill XP.")
+                    end
+                end
+                ns.After(1, "clickRefresh", function() ns.Auras.Changed("click") end)
+            end
+        end)
+    end)
+    return b
+end
+
+for i = 1, POOL do Disp.buttons[i] = CreateButton(i) end
+
+-- Secure attributes for the left click (out of combat only).
+local function SetAction(b, rec)
+    b:SetAttribute("type1", nil)
+    b:SetAttribute("spell1", nil)
+    b:SetAttribute("item1", nil)
+    b:SetAttribute("macrotext1", nil)
+    b:SetAttribute("unit1", nil)
+    if not rec or rec.frozen or rec.test then return end
+    if rec.cast and rec.cast.castId then
+        b:SetAttribute("type1", "spell")
+        b:SetAttribute("spell1", rec.cast.castId)
+        if rec.entry.kind == "spell" then b:SetAttribute("unit1", rec.unit or "player") end
+    elseif rec.use and rec.use.item and not (rec.use.cooldown and rec.use.cooldown > 0) then
+        if rec.use.slot then
+            b:SetAttribute("type1", "macro")
+            b:SetAttribute("macrotext1", ("/use item:%d\n/use %d"):format(rec.use.item, rec.use.slot))
+        else
+            b:SetAttribute("type1", "item")
+            b:SetAttribute("item1", "item:" .. rec.use.item)
+        end
+    end
+end
+
+-- Visuals only (allowed in combat).
+local function Paint(b, rec, now)
+    local state = rec.frozen and "frozen" or rec.state
+    local c = COLORS[state] or COLORS.soon
+    b.border:SetVertexColor(c[1], c[2], c[3], 1)
+    b.glow:SetVertexColor(c[1], c[2], c[3])
+    b.icon:SetTexture(rec.icon or 134400)
+    b.icon:SetDesaturated(rec.state == "missing" and not rec.cast and not rec.use and rec.entry.kind ~= "other")
+    local period = not rec.frozen and PULSE[rec.state]
+    if period then
+        if b.period ~= period then
+            b.pulse:Stop()
+            b.fade:SetDuration(period)
+            b.period = period
+        end
+        b.glow:Show()
+        if not b.pulse:IsPlaying() then b.pulse:Play() end
+    else
+        b.pulse:Stop()
+        b.glow:Hide()
+        b.period = nil
+    end
+    b.stacks:SetText(rec.stacks and (rec.stacks .. "/3") or (rec.charges and rec.charges > 0 and rec.charges)
+        or (rec.count and rec.count > 1 and rec.count) or "")
+    local remaining = rec.expires and (rec.expires - now)
+    if remaining and rec.duration and rec.duration > 0 and rec.state ~= "missing" then
+        b.bar:Show()
+        b.bar:SetValue(math.max(0, math.min(1, remaining / rec.duration)))
+        b.bar:SetStatusBarColor(c[1], c[2], c[3])
+    else
+        b.bar:Hide()
+    end
+    local text
+    if rec.state == "missing" then
+        local e = rec.entry
+        text = rec.lostAt and "GONE" or (e.kind == "food" and (rec.use and "EAT" or "NO FOOD"))
+            or (e.kind == "bedroll" and "UNROLL") or (rec.cast and "CAST") or (rec.use and "APPLY") or "MISSING"
+    elseif remaining then
+        text = ns.Short(remaining)
+    end
+    -- a group buff for someone else: their name instead of CAST / the timer
+    if rec.unit and rec.unit ~= "player" and rec.who then
+        text = (rec.who):sub(1, 9) .. (rec.state ~= "missing" and remaining and (" " .. ns.Short(remaining)) or "")
+    end
+    b.text:SetText(text or "")
+    b.text:SetTextColor(c[1], c[2], c[3])
+end
+
+---------------------------------------------------------------------------
+-- Layout
+---------------------------------------------------------------------------
+function Disp.ApplyLayout()
+    if ns.InLockdown() then return ns.AfterCombat("layout", Disp.ApplyLayout) end
+    local s = ns.db.settings
+    local p = s.point
+    holder:ClearAllPoints()
+    holder:SetPoint(p[1], UIParent, p[2], p[3], p[4])
+    holder:SetScale(s.scale)
+    local size = s.iconSize
+    for i, b in ipairs(Disp.buttons) do
+        b:SetSize(size, size)
+        b.glow:SetSize(size * 1.9, size * 1.9)
+        b:ClearAllPoints()
+        b:SetPoint("LEFT", holder, "LEFT", (i - 1) * (size + GAP), 0)
+    end
+    holder:SetHeight(size)
+    mover:ClearAllPoints()
+    mover:SetPoint("TOPLEFT", holder, "TOPLEFT", -6, 6)
+    mover:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT", 6, -22)
+    ns.Fire("LAYOUT_DONE")
+end
+
+local current = {}       -- records shown, by button index
+local testUntil = 0
+
+local function Apply(list)
+    if ns.InLockdown() then
+        ns.AfterCombat("display", function() Apply(ns.Rules.reminders) end)
+        return
+    end
+    local s = ns.db.settings
+    local size = s.iconSize
+    local n = math.min(#list, POOL)
+    for i, b in ipairs(Disp.buttons) do
+        local rec = list[i]
+        if i <= n then
+            local old = current[i]
+            b.rec = rec
+            -- attributes only when the action changed (cheap, and keeps a click in flight working)
+            local sig = rec.frozen and "frozen" or (rec.cast and ("s" .. tostring(rec.cast.castId) .. "@" .. tostring(rec.unit or "player")))
+                or (rec.use and ("i" .. tostring(rec.use.item) .. ":" .. tostring(rec.use.slot) .. ":" ..
+                tostring(rec.use.cooldown and rec.use.cooldown > 0))) or "none"
+            if b.sig ~= sig or not old then
+                SetAction(b, rec)
+                b.sig = sig
+            end
+            current[i] = rec
+            b:Show()
+            -- the reminder under the mouse changed (next target, new state): refresh its tooltip
+            if old ~= rec and GameTooltip and GameTooltip:IsShown() and GameTooltip.GetOwner and GameTooltip:GetOwner() == b then
+                ns.SafeCall("tooltip", ShowTooltip, b)
+            end
+        else
+            current[i] = nil
+            b.rec = nil
+            if b:IsShown() then
+                b:Hide()
+                SetAction(b, nil)
+                b.sig = nil
+            end
+        end
+    end
+    if not mover:IsShown() then
+        holder:SetWidth(math.max(1, n * (size + GAP) - GAP))
+    else
+        holder:SetWidth(math.max(size * 4, n * (size + GAP) - GAP))
+    end
+    Disp.Repaint()
+end
+
+function Disp.Repaint()
+    local now = GetTime()
+    for i, b in ipairs(Disp.buttons) do
+        if b:IsShown() and b.rec then Paint(b, b.rec, now) end
+    end
+    local frozen = ns.Rules.frozen and #ns.Rules.reminders > 0
+    frozenText:SetText(frozen and ("buffs can't be read: " .. tostring(ns.Rules.frozenWhy)) or "")
+    pcall(holder.SetAlpha, holder, frozen and 0.6 or 1)
+end
+
+ns.Listen("REMINDERS", function(list)
+    if GetTime() < testUntil then return end
+    Apply(list)
+end)
+
+-- smooth timers between evaluations
+local acc = 0
+holder:SetScript("OnUpdate", function(_, elapsed)
+    acc = acc + elapsed
+    if acc < 0.25 then return end
+    acc = 0
+    ns.SafeCall("repaint", Disp.Repaint)
+end)
+
+---------------------------------------------------------------------------
+-- Test preview and move mode
+---------------------------------------------------------------------------
+ns.Listen("TEST", function()
+    if ns.InLockdown() then return ns.Print("Not in combat.") end
+    local now = GetTime()
+    local B = D.BEDROLL
+    local food = D.byKey.FOOD
+    local list = {
+        { key = "TEST1", entry = D.byKey.BEDROLL, state = "final", expires = now + 170, duration = B.duration, stacks = 3,
+          icon = B.icon, buffName = "Well-Rested", test = true },
+        { key = "TEST2", entry = food, state = "missing", icon = 133971, buffName = "Well Fed", test = true,
+          use = { item = 0, name = "Roasted Boar Meat", count = 12, xp = true } },
+        { key = "TEST3", entry = D.byKey.BEDROLL, state = "low", expires = now + 6000, duration = B.duration, stacks = 1,
+          icon = B.icon, buffName = "Well-Rested", test = true },
+        { key = "TEST4", entry = food, state = "soon", expires = now + 150, duration = 900, icon = D.WELL_FED.icon,
+          buffName = "Well Fed", test = true },
+        { key = "TEST5", entry = { kind = "spell", label = "Class buff" }, state = "missing", icon = 135932,
+          buffName = "Arcane Intellect", test = true, cast = { name = "Arcane Intellect" } },
+    }
+    testUntil = now + 20
+    Apply(list)
+    ns.Print("Preview for 20 s: final warning, food to eat, bedroll below 3/3, expiring soon, missing class buff. Clicks do nothing in the preview.")
+    ns.Fire("TEST_ASK")
+    ns.After(20.1, "testEnd", function()
+        testUntil = 0
+        Apply(ns.Rules.reminders)
+    end)
+end)
+
+ns.Listen("SET_LOCKED", function(locked)
+    if ns.InLockdown() then return ns.Print("Not in combat.") end
+    ns.db.settings.locked = locked
+    if locked then mover:Hide() else mover:Show() end
+    Apply(ns.Rules.reminders)
+    ns.Fire("ASK_LOCKED", locked)
+    ns.Print(locked and "Rows locked." or "Drag the blue boxes to move the rows. /syb lock when done.")
+end)
+
+ns.Listen("LAYOUT", Disp.ApplyLayout)
+ns.Listen("LOADED", function()
+    Disp.ApplyLayout()
+    if not ns.db.settings.locked then mover:Show() end
+end)

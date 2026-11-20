@@ -1,0 +1,395 @@
+-- Roles: works out by itself who in the group tanks, who heals and who deals damage, and who uses mana. Nothing to
+-- set: it keeps gathering evidence while you are grouped and picks the strongest.
+--
+-- Evidence, per group member:
+--   * talents   inspected out of combat, again and again until everyone in range is known; cached per character
+--               (12 h). Class + talent tree -> role (table below). Retail-style spec ids when the client has them.
+--   * gear      a shield in the off hand (warrior, paladin): leans tank
+--   * fights    who the enemies attack and who holds aggro (seconds, fading after each fight); heals cast on others
+--   * now       Bear Form / Dire Bear Form / Righteous Fury / Defensive Stance on them; the game's assigned role
+--   * group     last resort: the only warrior, the only class that can heal
+-- Scores (highest wins): assigned role 90, talents 80, feral talents + bear form or aggro 78, tank form now 75,
+-- tanked in fights 70, healed others 70, feral talents alone 50, shield 40, only warrior 30, only healer class 25.
+local addonName, ns = ...
+local log = ns.Logger("Roles")
+local D = ns.Data
+
+local Roles = { evidence = {} }   -- [guid] = { heals, tanked }
+ns.Roles = Roles
+
+-- Class + talent tree index -> role. "FERAL" = tank or damage, decided by what the druid does.
+local TREE_ROLE = {
+    WARRIOR = { "DAMAGER", "DAMAGER", "TANK" },
+    PALADIN = { "HEALER", "TANK", "DAMAGER" },
+    PRIEST  = { "HEALER", "HEALER", "DAMAGER" },
+    DRUID   = { "DAMAGER", "FERAL", "HEALER" },
+    SHAMAN  = { "DAMAGER", "DAMAGER", "HEALER" },
+    MAGE    = { "DAMAGER", "DAMAGER", "DAMAGER" },
+    WARLOCK = { "DAMAGER", "DAMAGER", "DAMAGER" },
+    ROGUE   = { "DAMAGER", "DAMAGER", "DAMAGER" },
+    HUNTER  = { "DAMAGER", "DAMAGER", "DAMAGER" },
+}
+-- Retail spec ids -> role, for clients with GetInspectSpecialization (GetSpecializationRoleByID covers the rest).
+local SPEC_ROLE = {
+    [71] = "DAMAGER", [72] = "DAMAGER", [73] = "TANK", [65] = "HEALER", [66] = "TANK", [70] = "DAMAGER",
+    [256] = "HEALER", [257] = "HEALER", [258] = "DAMAGER", [102] = "DAMAGER", [103] = "DAMAGER", [104] = "TANK",
+    [105] = "HEALER", [262] = "DAMAGER", [263] = "DAMAGER", [264] = "HEALER",
+}
+local HEAL_CLASSES = { PRIEST = true, PALADIN = true, DRUID = true, SHAMAN = true }
+local TANK_AURAS = { 5487, 9634, 25780, 71 }   -- Bear Form, Dire Bear Form, Righteous Fury, Defensive Stance
+local TANK_AURA_NAMES = { "Bear Form", "Dire Bear Form", "Righteous Fury", "Defensive Stance" }
+local HEALS = {}
+for _, n in ipairs({ "Lesser Heal", "Heal", "Greater Heal", "Flash Heal", "Renew", "Prayer of Healing", "Power Word: Shield",
+    "Holy Light", "Flash of Light", "Healing Touch", "Regrowth", "Rejuvenation", "Tranquility", "Swiftmend",
+    "Healing Wave", "Lesser Healing Wave", "Chain Heal" }) do HEALS[n] = true end
+local HEAL_IDS = { 2050, 2054, 2060, 2061, 139, 596, 17, 635, 19750, 5185, 8936, 774, 740, 18562, 331, 8004, 1064 }
+
+local INSPECT_EVERY = 2          -- seconds between inspect attempts while grouped
+local INSPECT_TTL = 12 * 3600    -- re-inspect after this long (respecs)
+
+local function GUID(unit) return ns.Read(UnitGUID, unit) end
+local function Name(unit) local ok, n = pcall(UnitName, unit) return ok and ns.Value(n) or nil end
+local function ClassOf(unit) local ok, _, t = pcall(UnitClass, unit) return ok and ns.Value(t) or nil end
+local function Cache() ns.char.roles = ns.char.roles or {} return ns.char.roles end
+local function Ev(guid)
+    local e = Roles.evidence[guid]
+    if not e then e = { heals = 0, tanked = 0 } Roles.evidence[guid] = e end
+    return e
+end
+
+-- Group members including you: "player", then party1-4 (or raid1-40).
+function Roles.Members()
+    local units = { "player" }
+    if ns.Yes(IsInRaid) then
+        for i = 1, 40 do
+            local u = "raid" .. i
+            if ns.Yes(UnitExists, u) and not ns.Yes(UnitIsUnit, u, "player") then units[#units + 1] = u end
+        end
+    elseif ns.Yes(IsInGroup) then
+        for i = 1, 4 do
+            local u = "party" .. i
+            if ns.Yes(UnitExists, u) then units[#units + 1] = u end
+        end
+    end
+    return units
+end
+
+---------------------------------------------------------------------------
+-- Talents and gear
+---------------------------------------------------------------------------
+-- Points per tree; handles (name, icon, points, ...) and (id, name, desc, icon, points, ...).
+local function TreePoints(isInspect)
+    if not GetTalentTabInfo then return nil end
+    local n = (GetNumTalentTabs and ns.Num(ns.Read(GetNumTalentTabs, isInspect))) or 3
+    local out, total = {}, 0
+    for tab = 1, math.min(n, 4) do
+        local ok, a, b, c, d, e = pcall(GetTalentTabInfo, tab, isInspect)
+        if not ok then return nil end
+        local points = ns.Num((type(a) == "number" and type(b) == "string") and e or c) or 0
+        out[tab] = points
+        total = total + points
+    end
+    return total > 0 and out or nil
+end
+
+local function RoleFromTrees(class, points)
+    local roles = TREE_ROLE[class or ""]
+    if not roles or not points then return nil end
+    local best, tab = -1, nil
+    for t, p in pairs(points) do if p > best then best, tab = p, t end end
+    if not tab or best <= 0 then return nil end
+    return roles[tab], ("%d points in tree %d"):format(best, tab)
+end
+
+local function SpecRoleOf(specID)
+    specID = ns.Num(specID)
+    if not specID or specID == 0 then return nil end
+    return SPEC_ROLE[specID] or (GetSpecializationRoleByID and ns.Read(GetSpecializationRoleByID, specID)) or nil
+end
+
+local function HasShield(unit)
+    local id = GetInventoryItemID and ns.Num(ns.Read(GetInventoryItemID, unit, 17))
+    if not id then return false end
+    local get = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+    if not get then return false end
+    local ok, _, _, _, equipLoc, _, classID, subclassID = pcall(get, id)
+    return ok and (ns.Value(equipLoc) == "INVTYPE_SHIELD" or (ns.Num(classID) == 4 and ns.Num(subclassID) == 6))
+end
+
+---------------------------------------------------------------------------
+-- The inspect loop: keeps going while grouped until every member is known (and again after INSPECT_TTL)
+---------------------------------------------------------------------------
+local current = nil
+local function NeedsInspect(unit)
+    local guid = GUID(unit)
+    if not guid then return false end
+    local c = Cache()[guid]
+    if not c then return true end
+    if time() - (c.at or 0) > INSPECT_TTL then return true end
+    local level = ns.Num(ns.Read(UnitLevel, unit))
+    return level ~= nil and c.level ~= nil and level ~= c.level   -- levelled up: more talent points
+end
+
+local function InspectTick()
+    if current and GetTime() - current.at > 5 then
+        log.debug("Inspect of %s got no answer; will retry", tostring(current.name))
+        current = nil
+    end
+    if current or not ns.Yes(IsInGroup) or ns.InCombat() or not (NotifyInspect and GetTalentTabInfo) then return end
+    if InspectFrame and InspectFrame.IsShown and InspectFrame:IsShown() then return end   -- you are inspecting someone
+    for _, unit in ipairs(Roles.Members()) do
+        if unit ~= "player" and NeedsInspect(unit) and ns.Yes(UnitIsConnected, unit)
+            and (not CanInspect or ns.Yes(CanInspect, unit))
+            and (not CheckInteractDistance or ns.Yes(CheckInteractDistance, unit, 1)) then
+            current = { unit = unit, guid = GUID(unit), name = Name(unit), at = GetTime() }
+            local ok = pcall(NotifyInspect, unit)
+            log.debug("Inspecting %s (%s): %s", tostring(current.name), unit, ok and "sent" or "failed")
+            if not ok then current = nil end
+            return
+        end
+    end
+end
+
+local function OnInspectReady(_, guid)
+    if not current or current.guid ~= guid then return end
+    local unit = current.unit
+    current = nil
+    local class = ClassOf(unit)
+    local role, why
+    if GetInspectSpecialization then
+        role = SpecRoleOf(ns.Read(GetInspectSpecialization, unit))
+        why = role and "spec"
+    end
+    if not role then role, why = RoleFromTrees(class, TreePoints(true)) end
+    local entry = { name = Name(unit), class = class, role = role, why = why, shield = HasShield(unit), at = time(),
+        level = ns.Num(ns.Read(UnitLevel, unit)) }
+    Cache()[guid] = entry
+    log.info("Inspected %s (%s): %s%s", tostring(entry.name), tostring(class), tostring(role or "no talents"),
+        (why and (" (" .. why .. ")") or "") .. (entry.shield and ", shield" or ""))
+    if ClearInspectPlayer then pcall(ClearInspectPlayer) end
+    ns.Rules.Refresh("inspect")
+end
+
+---------------------------------------------------------------------------
+-- Fights: who the enemies attack, who holds aggro, who heals others
+---------------------------------------------------------------------------
+local function WatchFight()
+    if not ns.Yes(IsInGroup) then return end
+    local members = Roles.Members()
+    local inCombat = false
+    for _, u in ipairs(members) do if ns.Yes(UnitAffectingCombat, u) then inCombat = true break end end
+    if not inCombat then return end
+    -- holding aggro on anything
+    for _, u in ipairs(members) do
+        if UnitThreatSituation and ns.Num(ns.Read(UnitThreatSituation, u)) == 3 then
+            local guid = GUID(u)
+            if guid then Ev(guid).tanked = Ev(guid).tanked + 1 end
+        end
+    end
+    -- being attacked: enemies (nameplates) targeting a member
+    if C_NamePlate and C_NamePlate.GetNamePlates then
+        local ok, plates = pcall(C_NamePlate.GetNamePlates)
+        for _, p in ipairs(ok and plates or {}) do
+            local unit = p.namePlateUnitToken or (p.UnitFrame and p.UnitFrame.unit)
+            if unit and ns.Yes(UnitCanAttack, "player", unit) and ns.Yes(UnitAffectingCombat, unit) then
+                for _, m in ipairs(members) do
+                    if ns.Yes(UnitIsUnit, unit .. "target", m) then
+                        local guid = GUID(m)
+                        if guid then Ev(guid).tanked = Ev(guid).tanked + 0.5 end
+                    end
+                end
+            end
+        end
+    end
+end
+
+local healNames
+local function IsHeal(spellID)
+    if not healNames then
+        healNames = {}
+        for n in pairs(HEALS) do healNames[n] = true end
+        for _, id in ipairs(HEAL_IDS) do
+            local n = C_Spell and C_Spell.GetSpellName and ns.Read(C_Spell.GetSpellName, id)
+            if n then healNames[n] = true end
+        end
+    end
+    local name = spellID and C_Spell and C_Spell.GetSpellName and ns.Read(C_Spell.GetSpellName, spellID)
+    return name ~= nil and healNames[name] == true
+end
+
+local function OnCast(_, unit, _, spellID)
+    if type(unit) ~= "string" or not (unit == "player" or unit:match("^party%d$") or unit:match("^raid%d+$")) then return end
+    spellID = ns.Num(spellID)
+    if not spellID or not IsHeal(spellID) then return end
+    local guid = GUID(unit)
+    if not guid then return end
+    local e = Ev(guid)
+    e.heals = e.heals + 1
+    if e.heals == 3 then log.info("%s heals the group (3 heals seen)", tostring(Name(unit))) end
+end
+
+---------------------------------------------------------------------------
+-- Scores and roles
+---------------------------------------------------------------------------
+local tankAuraNames
+local function HasTankAura(unit)
+    if not tankAuraNames then
+        tankAuraNames = {}
+        for _, n in ipairs(TANK_AURA_NAMES) do tankAuraNames[n] = true end
+        for _, id in ipairs(TANK_AURAS) do
+            local n = C_Spell and C_Spell.GetSpellName and ns.Read(C_Spell.GetSpellName, id)
+            if n then tankAuraNames[n] = true end
+        end
+    end
+    return ns.Auras.UnitHasAny(unit, tankAuraNames, TANK_AURAS)
+end
+
+-- Talent role for a member: yours read directly, others from the inspect cache.
+local function TalentRole(unit)
+    if unit == "player" then
+        local spec = GetSpecialization and ns.Read(GetSpecialization)
+        local specID = spec and GetSpecializationInfo and ns.Read(GetSpecializationInfo, spec)
+        local role = SpecRoleOf(specID)
+        if role then return role, "your spec" end
+        local r, why = RoleFromTrees(ClassOf("player"), TreePoints(false))
+        return r, why and ("your talents: " .. why)
+    end
+    local c = Cache()[GUID(unit) or ""]
+    if c and c.role then return c.role, "talents: " .. (c.why or "?"), c end
+    return nil, nil, c
+end
+
+-- { tank = score, tankWhy, healer = score, healerWhy } for one member.
+local function Scores(unit)
+    local guid = GUID(unit)
+    local class = ClassOf(unit)
+    local e = guid and Roles.evidence[guid] or { heals = 0, tanked = 0 }
+    local s = { tank = 0, healer = 0 }
+    local function Tank(score, why) if score > s.tank then s.tank, s.tankWhy = score, why end end
+    local function Heal(score, why) if score > s.healer then s.healer, s.healerWhy = score, why end end
+    local assigned = UnitGroupRolesAssigned and ns.Read(UnitGroupRolesAssigned, unit)
+    if assigned == "TANK" then Tank(90, "the group's assigned role") end
+    if assigned == "HEALER" then Heal(90, "the group's assigned role") end
+    local role, why, cached = TalentRole(unit)
+    local form = HasTankAura(unit)
+    if role == "TANK" then Tank(80, why) end
+    if role == "HEALER" then Heal(80, why) end
+    if role == "FERAL" then
+        if form or e.tanked >= 5 then Tank(78, why .. (form and ", in Bear Form" or ", holds aggro")) else Tank(50, why) end
+    end
+    if form then Tank(75, "Bear Form, Righteous Fury or Defensive Stance") end
+    if e.tanked >= 8 then Tank(70, ("enemies were on them for %d s in recent fights"):format(math.floor(e.tanked))) end
+    if e.heals >= 3 then Heal(70, ("cast %d heals"):format(math.floor(e.heals))) end
+    local shield = (unit == "player" and HasShield("player")) or (cached and cached.shield)
+    if shield and (class == "WARRIOR" or class == "PALADIN") then Tank(40, "a shield equipped") end
+    -- someone whose talents say damage/heal isn't the tank, whatever else is seen (a mage pulling aggro)
+    if (role == "DAMAGER" or role == "HEALER") and s.tank < 80 then s.tank = math.min(s.tank, 20) end
+    return s
+end
+Roles.Scores = Scores
+
+-- Everyone's role: { [unit] = { role, why } } plus the tank unit.
+function Roles.Assign()
+    local members = Roles.Members()
+    local out, bestTank, bestScore = {}, nil, 0
+    local scores = {}
+    for _, u in ipairs(members) do
+        scores[u] = Scores(u)
+        if scores[u].tank > bestScore then bestTank, bestScore = u, scores[u].tank end
+    end
+    -- group makeup, when nothing better is known
+    if not bestTank and #members > 1 then
+        local warriors = {}
+        for _, u in ipairs(members) do if ClassOf(u) == "WARRIOR" then warriors[#warriors + 1] = u end end
+        if #warriors == 1 then bestTank, bestScore = warriors[1], 30; scores[warriors[1]].tankWhy = "the only warrior in the group" end
+    end
+    local healCapable = {}
+    for _, u in ipairs(members) do if HEAL_CLASSES[ClassOf(u) or ""] and u ~= bestTank then healCapable[#healCapable + 1] = u end end
+    for _, u in ipairs(members) do
+        local s = scores[u]
+        if u == bestTank then out[u] = { role = "TANK", why = s.tankWhy, score = bestScore }
+        elseif s.healer >= 50 then out[u] = { role = "HEALER", why = s.healerWhy, score = s.healer }
+        elseif #healCapable == 1 and healCapable[1] == u and #members > 2 then out[u] = { role = "HEALER", why = "the only class here that can heal", score = 25 }
+        else out[u] = { role = "DAMAGER", why = nil, score = 0 } end
+    end
+    if #members == 1 then out.player = { role = "TANK", why = "solo", score = 100 }; bestTank = "player" end
+    return out, bestTank
+end
+
+-- The group's tank: unit, name, reason. nil when there is no signal at all yet. Solo: you.
+function Roles.Tank()
+    local roles, tank = Roles.Assign()
+    if not tank then return nil end
+    return tank, Name(tank), roles[tank] and roles[tank].why, roles[tank] and roles[tank].score
+end
+
+function Roles.IsHealer(unit)
+    local roles = Roles.Assign()
+    for u, r in pairs(roles) do if r.role == "HEALER" and ns.Yes(UnitIsUnit, u, unit) then return true end end
+    return false
+end
+
+local function UsesMana(unit)
+    local class = ClassOf(unit)
+    if class then return D.MANA_CLASSES[class] == true end
+    return ns.Num(ns.Read(UnitPowerType, unit)) == 0
+end
+Roles.UsesMana = UsesMana
+
+-- Does `unit` want a buff with this target rule? ("tank" | "mana" | "all")
+function Roles.Wants(rule, unit, tank)
+    if rule == "all" then return true end
+    if rule == "mana" then return UsesMana(unit) end
+    if rule == "tank" then
+        if tank == nil then tank = Roles.Tank() end
+        return tank ~= nil and tank ~= false and ns.Yes(UnitIsUnit, unit, tank)
+    end
+    return unit == "player"
+end
+
+-- Lines for /syb status, /syb roles and the options window.
+function Roles.Describe()
+    local members = Roles.Members()
+    if #members == 1 then return "Solo: you are your own tank" end
+    local roles = Roles.Assign()
+    local parts, unknown = {}, 0
+    for _, u in ipairs(members) do
+        local r = roles[u]
+        local label = r.role == "TANK" and "tank" or r.role == "HEALER" and "healer" or "damage"
+        parts[#parts + 1] = ("%s %s%s"):format(tostring(Name(u)), label, r.why and (" (" .. r.why .. ")") or "")
+        if u ~= "player" and NeedsInspect(u) then unknown = unknown + 1 end
+    end
+    local text = "Roles: " .. table.concat(parts, "; ")
+    if unknown > 0 then text = text .. (" (%d not inspected yet; it keeps trying when they're in range)"):format(unknown) end
+    return text
+end
+
+---------------------------------------------------------------------------
+-- Events
+---------------------------------------------------------------------------
+local lastSummary
+ns.On("GROUP_ROSTER_UPDATE", function()
+    if not ns.Yes(IsInGroup) then wipe(Roles.evidence) end
+    ns.Rules.Refresh("roster")
+end)
+ns.On("PLAYER_REGEN_ENABLED", function()
+    -- older fights count less
+    for _, e in pairs(Roles.evidence) do e.tanked = e.tanked * 0.8; e.heals = e.heals * 0.9 end
+end)
+ns.On("INSPECT_READY", OnInspectReady)
+ns.On("UNIT_SPELLCAST_SUCCEEDED", OnCast)
+ns.Listen("LOADED", function()
+    C_Timer.NewTicker(1, function() ns.SafeCall("WatchFight", WatchFight) end)
+    C_Timer.NewTicker(INSPECT_EVERY, function() ns.SafeCall("InspectTick", InspectTick) end)
+    -- forget cached talents of characters not seen for a week
+    local cutoff = time() - 7 * 86400
+    for guid, c in pairs(Cache()) do if (c.at or 0) < cutoff then Cache()[guid] = nil end end
+end)
+ns.Listen("REMINDERS", function()
+    if not ns.Yes(IsInGroup) then return end
+    local now = Roles.Describe()
+    if now ~= lastSummary then
+        lastSummary = now
+        log.info("%s", now)
+    end
+end)

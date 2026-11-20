@@ -1,0 +1,230 @@
+-- Data: what can be reminded about. Spell ids are the Classic ones (all ranks, lowest first); names are the English
+-- fallbacks. At load each spell resolves its localized name from its ids, and on an English client a mismatch between
+-- the id's name and the fallback is logged (a wrong id) and the fallback wins. Auras are matched by id or by name, so
+-- every rank (and the group versions in `also`) counts.
+local addonName, ns = ...
+
+local D = {}
+ns.Data = D
+
+-- Cozy Sleeping Bag (WoW Forever), from the client tables (build 1.60.1.70790, via the Bedroll addon's source):
+D.BEDROLL = {
+    item = 211527,     -- Cozy Sleeping Bag
+    unroll = 429961,   -- Unroll Bag: 15 s cast, 1 h cooldown, the bag lasts 20 min
+    buff = 429959,     -- Well-Rested: +1% quest and kill XP per stack, 3 stacks, 2 h; every stack refreshes the 2 h
+    track = 429960,    -- Well-Rested Tracking Aura: on you while you lie on a bag (hidden from addons)
+    buffName = "Well-Rested",
+    maxStacks = 3,
+    duration = 7200,
+    icon = 133662,
+}
+
+D.WELL_FED = { name = "Well Fed", ids = { 19705, 19706, 19708, 19709, 19710, 19711, 24799, 25694, 25941 }, icon = 136000 }
+D.EATING = { name = "Food", ids = { 433, 434, 435, 1127, 1129, 1131, 2639, 5004, 5005, 5006, 5007, 10256, 10257, 18229, 18230, 18231, 18232, 18233, 18234, 24005, 25660, 25695, 25700 } }
+
+-- Reminder entries. kind:
+--   spell   a self buff you cast (options = one or more spells; any one of them active satisfies it)
+--   imbue   a weapon enchant you cast (shaman)
+--   poison  a weapon enchant from an item in your bags (rogue poisons, sharpening stones, oils)
+--   food    Well Fed
+--   bedroll Cozy Sleeping Bag's Well-Rested
+-- permanent: no duration (stays until cancelled). short: lasts under 10 min. ownOnly: must be your own cast.
+-- travel: options that satisfy the reminder but are never cast by it (Aspect of the Cheetah / Pack).
+-- targets: who the buff is for in a group: "all", "mana" (mana users), "tank". Solo (or with party buffs off) it is
+-- yours alone; in a group you get it only if you are one of them, and the icon casts it on whoever needs it next.
+D.ENTRIES = {
+    ---------------------------------------------------------------- everyone
+    { key = "FOOD", kind = "food", label = "Well Fed", default = true, order = 1 },
+    { key = "BEDROLL", kind = "bedroll", label = "Cozy Sleeping Bag", default = true, order = 2 },
+    { key = "WEAPON_MH", kind = "poison", label = "Weapon buff (main hand)", default = false, slot = 16, order = 90,
+      notClass = { ROGUE = true, SHAMAN = true },
+      items = { "Sharpening Stone", "Weightstone", "Wizard Oil", "Mana Oil" } },
+
+    ---------------------------------------------------------------- mage
+    { key = "MAGE_INTELLECT", class = "MAGE", kind = "spell", label = "Arcane Intellect", default = true, targets = "mana",
+      options = { { name = "Arcane Intellect", ids = { 1459, 1460, 1461, 10156, 10157 } } },
+      also = { { name = "Arcane Brilliance", ids = { 23028 } } } },
+    { key = "MAGE_ARMOR", class = "MAGE", kind = "spell", label = "Mage armor", default = true, ownOnly = true,
+      options = {
+          { name = "Mage Armor", ids = { 6117, 22782, 22783 } },
+          { name = "Ice Armor", ids = { 7302, 7320, 10219, 10220 } },
+          { name = "Frost Armor", ids = { 168, 7300, 7301 } },
+      } },
+
+    ---------------------------------------------------------------- priest
+    { key = "PRIEST_FORT", class = "PRIEST", kind = "spell", label = "Power Word: Fortitude", default = true, targets = "all",
+      options = { { name = "Power Word: Fortitude", ids = { 1243, 1244, 1245, 2791, 10937, 10938 } } },
+      also = { { name = "Prayer of Fortitude", ids = { 21562, 21564 } } } },
+    { key = "PRIEST_INNER_FIRE", class = "PRIEST", kind = "spell", label = "Inner Fire", default = true, ownOnly = true,
+      options = { { name = "Inner Fire", ids = { 588, 7128, 602, 1006, 10951, 10952 } } } },
+    { key = "PRIEST_SPIRIT", class = "PRIEST", kind = "spell", label = "Divine Spirit", default = true, targets = "mana",
+      options = { { name = "Divine Spirit", ids = { 14752, 14818, 14819, 27841 } } },
+      also = { { name = "Prayer of Spirit", ids = { 27681 } } } },
+    { key = "PRIEST_SHADOW_PROT", class = "PRIEST", kind = "spell", label = "Shadow Protection", default = false, targets = "all",
+      options = { { name = "Shadow Protection", ids = { 976, 10957, 10958 } } },
+      also = { { name = "Prayer of Shadow Protection", ids = { 27683 } } } },
+    { key = "PRIEST_SHADOWFORM", class = "PRIEST", kind = "spell", label = "Shadowform", default = true, ownOnly = true,
+      permanent = true, options = { { name = "Shadowform", ids = { 15473 } } } },
+
+    ---------------------------------------------------------------- druid
+    { key = "DRUID_MOTW", class = "DRUID", kind = "spell", label = "Mark of the Wild", default = true, targets = "all",
+      options = { { name = "Mark of the Wild", ids = { 1126, 5232, 6756, 5234, 8907, 9884, 9885 } } },
+      also = { { name = "Gift of the Wild", ids = { 21849, 21850 } } } },
+    { key = "DRUID_THORNS", class = "DRUID", kind = "spell", label = "Thorns", default = true, short = true, targets = "tank",
+      options = { { name = "Thorns", ids = { 467, 782, 1075, 8914, 9756, 9910 } } } },
+    -- No Omen of Clarity: in WoW Forever it's a passive proc, not a buff you cast.
+
+    ---------------------------------------------------------------- paladin
+    { key = "PALADIN_BLESSING", class = "PALADIN", kind = "spell", label = "Blessing", default = true, short = true,
+      options = {
+          { name = "Blessing of Might", ids = { 19740, 19834, 19835, 19836, 19837, 19838, 25291 } },
+          { name = "Blessing of Wisdom", ids = { 19742, 19850, 19852, 19853, 19854, 25290 } },
+          { name = "Blessing of Kings", ids = { 20217 } },
+          { name = "Blessing of Sanctuary", ids = { 20911, 20912, 20913, 20914 } },
+          { name = "Blessing of Light", ids = { 19977, 19978, 19979 } },
+          { name = "Blessing of Salvation", ids = { 1038 } },
+      },
+      also = {
+          { name = "Greater Blessing of Might", ids = { 25782, 25916 } },
+          { name = "Greater Blessing of Wisdom", ids = { 25894, 25918 } },
+          { name = "Greater Blessing of Kings", ids = { 25898 } },
+          { name = "Greater Blessing of Sanctuary", ids = { 25899 } },
+          { name = "Greater Blessing of Light", ids = { 25890 } },
+          { name = "Greater Blessing of Salvation", ids = { 25895 } },
+      } },
+    { key = "PALADIN_AURA", class = "PALADIN", kind = "spell", label = "Paladin aura", default = true, ownOnly = true,
+      permanent = true,
+      options = {
+          { name = "Devotion Aura", ids = { 465, 10290, 643, 10291, 1032, 10292, 10293 } },
+          { name = "Retribution Aura", ids = { 7294, 10298, 10299, 10300, 10301 } },
+          { name = "Concentration Aura", ids = { 19746 } },
+          { name = "Sanctity Aura", ids = { 20218 } },
+          { name = "Shadow Resistance Aura", ids = { 19876, 19895, 19896 } },
+          { name = "Frost Resistance Aura", ids = { 19888, 19897, 19898 } },
+          { name = "Fire Resistance Aura", ids = { 19891, 19899, 19900 } },
+      } },
+    { key = "PALADIN_FURY", class = "PALADIN", kind = "spell", label = "Righteous Fury (tanking)", default = false,
+      ownOnly = true, options = { { name = "Righteous Fury", ids = { 25780 } } } },
+
+    ---------------------------------------------------------------- warrior
+    { key = "WARRIOR_SHOUT", class = "WARRIOR", kind = "spell", label = "Battle Shout", default = false, short = true,
+      options = { { name = "Battle Shout", ids = { 6673, 5242, 6192, 11549, 11550, 11551, 25289 } } } },
+
+    ---------------------------------------------------------------- hunter
+    { key = "HUNTER_ASPECT", class = "HUNTER", kind = "spell", label = "Aspect", default = true, ownOnly = true,
+      permanent = true,
+      options = {
+          { name = "Aspect of the Hawk", ids = { 13165, 14318, 14319, 14320, 14321, 14322, 25296 } },
+          { name = "Aspect of the Monkey", ids = { 13163 } },
+          { name = "Aspect of the Wild", ids = { 20043, 20190 } },
+          { name = "Aspect of the Beast", ids = { 13161 } },
+          { name = "Aspect of the Cheetah", ids = { 5118 }, travel = true },
+          { name = "Aspect of the Pack", ids = { 13159 }, travel = true },
+      } },
+    { key = "HUNTER_TRUESHOT", class = "HUNTER", kind = "spell", label = "Trueshot Aura", default = true,
+      options = { { name = "Trueshot Aura", ids = { 19506, 20905, 20906 } } } },
+
+    ---------------------------------------------------------------- warlock
+    { key = "WARLOCK_ARMOR", class = "WARLOCK", kind = "spell", label = "Demon armor", default = true, ownOnly = true,
+      options = {
+          { name = "Demon Armor", ids = { 706, 1086, 11733, 11734, 11735 } },
+          { name = "Demon Skin", ids = { 687, 696 } },
+      } },
+
+    ---------------------------------------------------------------- shaman
+    { key = "SHAMAN_SHIELD", class = "SHAMAN", kind = "spell", label = "Lightning Shield", default = true, short = true,
+      ownOnly = true, options = { { name = "Lightning Shield", ids = { 324, 325, 905, 945, 8134, 10431, 10432 } } } },
+    { key = "SHAMAN_IMBUE", class = "SHAMAN", kind = "imbue", label = "Weapon imbue", default = true, short = true,
+      slot = 16,
+      options = {
+          { name = "Windfury Weapon", ids = { 8232, 8235, 10486, 16362 } },
+          { name = "Rockbiter Weapon", ids = { 8017, 8018, 8019, 10399, 16314, 16315, 16316 } },
+          { name = "Flametongue Weapon", ids = { 8024, 8027, 8030, 16339, 16341, 16342 } },
+          { name = "Frostbrand Weapon", ids = { 8033, 8038, 10456, 16355, 16356 } },
+      } },
+
+    ---------------------------------------------------------------- rogue
+    { key = "ROGUE_POISON_MH", class = "ROGUE", kind = "poison", label = "Poison (main hand)", default = true, slot = 16,
+      items = { "Instant Poison", "Deadly Poison", "Wound Poison", "Crippling Poison", "Mind-numbing Poison" } },
+    { key = "ROGUE_POISON_OH", class = "ROGUE", kind = "poison", label = "Poison (off hand)", default = true, slot = 17,
+      items = { "Deadly Poison", "Instant Poison", "Crippling Poison", "Wound Poison", "Mind-numbing Poison" } },
+}
+
+-- Buffs you can ask party members for. provider = class token; minLevel = level the provider learns rank 1.
+-- satisfiedBy = entry keys whose spells also count (so asking reuses the same spell data).
+D.ASK = {
+    { key = "ASK_FORT", provider = "PRIEST", minLevel = 1, entry = "PRIEST_FORT", default = true },
+    { key = "ASK_MOTW", provider = "DRUID", minLevel = 1, entry = "DRUID_MOTW", default = true },
+    { key = "ASK_INTELLECT", provider = "MAGE", minLevel = 1, entry = "MAGE_INTELLECT", default = true, manaOnly = true },
+    { key = "ASK_SPIRIT", provider = "PRIEST", minLevel = 30, entry = "PRIEST_SPIRIT", default = true, manaOnly = true,
+      note = "a talent: not every priest has it" },
+    { key = "ASK_THORNS", provider = "DRUID", minLevel = 6, entry = "DRUID_THORNS", default = false },
+    { key = "ASK_SHADOW_PROT", provider = "PRIEST", minLevel = 30, entry = "PRIEST_SHADOW_PROT", default = false },
+    { key = "ASK_BLESSING", provider = "PALADIN", minLevel = 4, entry = "PALADIN_BLESSING", default = true,
+      blessing = true },
+}
+
+-- Which blessing to ask a paladin for: physical classes want Might, mana users Wisdom (changeable in options).
+D.BLESSING_FOR = {
+    WARRIOR = "Blessing of Might", ROGUE = "Blessing of Might", HUNTER = "Blessing of Might",
+    PALADIN = "Blessing of Might",
+    MAGE = "Blessing of Wisdom", PRIEST = "Blessing of Wisdom", WARLOCK = "Blessing of Wisdom",
+    DRUID = "Blessing of Wisdom", SHAMAN = "Blessing of Wisdom",
+}
+D.MANA_CLASSES = { MAGE = true, PRIEST = true, WARLOCK = true, DRUID = true, SHAMAN = true, PALADIN = true, HUNTER = true }
+
+---------------------------------------------------------------------------
+-- Name resolution
+---------------------------------------------------------------------------
+local log = ns.Logger("Data")
+local GetSpellName = (C_Spell and C_Spell.GetSpellName) or function(id)
+    local name = GetSpellInfo and GetSpellInfo(id)
+    return name
+end
+
+-- Fill spell.localName and spell.idSet; returns the name to show and match.
+local function ResolveSpell(spell)
+    spell.idSet = {}
+    for _, id in ipairs(spell.ids or {}) do spell.idSet[id] = true end
+    local english = GetLocale and GetLocale():sub(1, 2) == "en"
+    local resolved
+    for _, id in ipairs(spell.ids or {}) do
+        local ok, name = pcall(GetSpellName, id)
+        name = ok and ns.Value(name) or nil
+        if name then
+            if not english or name == spell.name then
+                resolved = name
+                break
+            end
+            log.warn("Spell id %d resolves to '%s', expected '%s' (wrong id in Data.lua?)", id, name, spell.name)
+            spell.idSet[id] = nil
+        end
+    end
+    spell.localName = resolved or spell.name
+    return spell.localName
+end
+D.ResolveSpell = ResolveSpell
+
+function D.Resolve()
+    local count = 0
+    for _, entry in ipairs(D.ENTRIES) do
+        entry.names = {}   -- every aura name that satisfies the entry
+        entry.idSet = {}
+        for _, list in ipairs({ entry.options or {}, entry.also or {} }) do
+            for _, spell in ipairs(list) do
+                entry.names[ResolveSpell(spell)] = spell
+                for id in pairs(spell.idSet) do entry.idSet[id] = spell end
+                count = count + 1
+            end
+        end
+    end
+    ResolveSpell(D.WELL_FED)
+    ResolveSpell(D.EATING)
+    local ok, name = pcall(GetSpellName, D.BEDROLL.buff)
+    D.BEDROLL.localName = ok and ns.Value(name) or D.BEDROLL.buffName
+    D.byKey = {}
+    for _, entry in ipairs(D.ENTRIES) do D.byKey[entry.key] = entry end
+    log.info("Resolved %d spells for %d reminder entries (bedroll buff: %s)", count, #D.ENTRIES, D.BEDROLL.localName)
+end
+
+ns.Listen("LOADED", D.Resolve)

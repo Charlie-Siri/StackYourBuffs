@@ -1,0 +1,117 @@
+# Stack Your Buffs
+
+WoW Forever addon: keeps your own buffs up. A row of icons near the top of the screen shows only what needs attention, and clicking an icon fixes it. Covers class buffs, Well Fed food (+5% kill XP), the Cozy Sleeping Bag (+3% XP), weapon poisons, imbues, stones and oils, and any other long buff you get. When you're grouped, a second row lets you ask party members for buffs their class can give.
+
+## Install
+
+`./install.sh` symlinks this folder into `_forever_/Interface/AddOns/`. Edit here, `/reload` in game.
+
+## The reminder row
+
+| State | Look | When |
+| --- | --- | --- |
+| soon | gold border, slow pulse, timer + bar | early warning (quiet) |
+| final | orange border, fast pulse | final warning: sound + chat line (+ center-screen text for the bedroll and food), once per buff application |
+| missing | red border, strong pulse, "CAST" / "EAT" / "UNROLL" / "APPLY" | the buff is gone and you can fix it |
+| low | blue border, "1/3" | bedroll below 3/3 while the bag is ready |
+| frozen | dimmed, no pulse | buffs can't be read (combat, or the game hides them in dungeons/battlegrounds). Timers keep counting from the last good read; final warnings still come, marked "about" |
+
+- **Left-click** fixes it: casts your highest known rank on yourself, eats the best Well Fed food in your bags, unrolls the bedroll, or applies a poison, stone or oil (`/use item` + `/use 16|17`).
+- **Right-click** snoozes it for 10 minutes. **Shift+right-click** hides it until the buff is back. `/syb unsnooze` brings everything back.
+- **Hovering** shows what's wrong, what the click will do, and notes like "dismount first" or "the bag can't be unrolled in towns".
+
+## What's covered
+
+| Reminder | Default | Notes |
+| --- | --- | --- |
+| Well Fed | on | Warning windows: 3 min (early) and 1 min (final). When you have Well Fed food in your bags but aren't Well Fed: one chat line + a chime + the EAT icon. XP foods (tooltip mentions experience) are picked first, then the highest-level food. Waits until you leave inns and cities. Off at the level cap (toggle). |
+| Cozy Sleeping Bag | on | Well-Rested (spell 429959, item 211527). Early warning at 10 min, **final warning at 3 min** (sound, center text, chat; it can't be set below 3). Also shows "low" below 3/3 when the bag is ready and you're not resting. One minute on the bag before it ends gives a fresh 2 h. Hidden at the level cap, without a bag (unless the buff is running out), and while the bag is on cooldown. |
+| Class buffs | per class | Mage: Arcane Intellect, armor. Priest: Fortitude, Inner Fire, Divine Spirit, Shadowform (Shadow Protection off). Druid: Mark of the Wild, Thorns (Omen of Clarity left out: a passive proc). Paladin: blessing, aura (Righteous Fury off). Hunter: aspect, Trueshot Aura. Warlock: Demon Armor/Skin. Shaman: Lightning Shield, weapon imbue. Warrior: Battle Shout (off: 2 min buff). Group versions (Arcane Brilliance, Prayer of Fortitude, Gift of the Wild, Greater Blessings...) count. |
+| Rogue poisons | on | Main and off hand, the highest-rank poison in your bags. "Final" also at 5 charges or fewer. |
+| Weapon stone/oil | off | Other classes, main hand. |
+| Other long buffs | chat | Any buff of 5+ min not covered above (camp objects, elixirs, flasks, world buffs) is remembered per character. Each one can be set to Off / Chat (a line when it nears the end and when it runs out) / Icon + chat in the options. |
+
+Spells with several choices (paladin aura/blessing, hunter aspect, mage/warlock armor, shaman imbue) cast the one you last cast yourself, or the one picked in the options. Aspect of the Cheetah/Pack count as having an aspect but are never cast by the reminder.
+
+**Fell off vs ran out:** a loss is confirmed only if the buff is still missing a second later and auras were readable (so loading screens don't cause false alarms). "Ran out" means it was in its warning window; "fell off early" means dispelled, cancelled or replaced. Losses while dead are summed up in one line after you're back ("Lost on death: ...").
+
+**Stays quiet:** dead, on a flight path, in battlegrounds, during combat (frozen). Food and bedroll reminders wait until you leave inns and cities (the bedroll's final warning still shows). Buffs under 10 min don't nag in town.
+
+## Your group buffs (party)
+
+In a group, buffs other people can use go to the people they help, and you only get a reminder for yourself if you need the buff too:
+
+| Buff | For |
+| --- | --- |
+| Thorns | the tank (solo: you) |
+| Arcane Intellect, Divine Spirit | mana users (mage, priest, warlock, druid, shaman, paladin, hunter) |
+| Mark of the Wild, Power Word: Fortitude, Shadow Protection | everyone |
+
+Each buff gets one icon. It shows the name of the next person who needs it (most urgent first; the tank first among equals, then you) and, when several do, how many. Left-click casts it on that person. The icon then moves on to the next one, and the tooltip lists who else is waiting. Members who are out of range, dead or offline are skipped. Party members' buffs are read the same way as yours (out of combat, and not where the game hides auras).
+
+Roles are worked out automatically; there is nothing to set. While you're grouped the addon keeps gathering evidence and picks the strongest:
+
+| Evidence | How it's gathered | Tank | Healer |
+| --- | --- | --- | --- |
+| The game's assigned role | role check / group finder | 90 | 90 |
+| Talents (or spec, on clients that have specs) | inspects each member out of combat when in range, every 2 s until everyone is known; cached per character for 12 h, again after a level-up | Protection 80; Feral + Bear Form or aggro 78; Feral alone 50 | Holy, Discipline, Restoration 80 |
+| Tank form right now | Bear Form, Dire Bear Form, Righteous Fury, Defensive Stance on them | 75 | |
+| Fights | seconds they held aggro or enemies were attacking them; heals they cast (fading after each fight) | 70 | 70 (3+ heals) |
+| Gear | shield in the off hand (warrior, paladin), seen when inspecting | 40 | |
+| Group makeup | the only warrior; the only class that can heal | 30 | 25 |
+
+Talent trees per class: warrior Arms/Fury damage, Protection tank; paladin Holy healer, Protection tank, Retribution damage; priest Discipline/Holy healer, Shadow damage; druid Balance damage, Feral tank or damage, Restoration healer; shaman Elemental/Enhancement damage, Restoration healer; mage, warlock, rogue, hunter damage. Someone whose talents say damage or healing isn't taken for the tank just because they pulled aggro. Mana users are known from the class. Mana buffs go to healers first. If nothing shows who tanks yet, Thorns isn't suggested for anyone. `/syb roles` shows everyone's role and why, and how many members still need inspecting.
+
+`/syb party off` (or the options checkbox) goes back to "your own buffs only".
+
+## Party asks
+
+When you're grouped, a second row lists buffs you're missing (or that end soon) that a group member can give: right class and level, online and alive. In-range players are preferred, then the highest level. Click to whisper them (`/syb ask party` asks in group chat instead; `/syb ask off` hides the row). Each buff can be asked for once a minute. Right-click hides that buff from the row for 30 min.
+
+Covered: Fortitude, Mark of the Wild, Arcane Intellect and Divine Spirit (mana users only; Divine Spirit is a talent), Thorns and Shadow Protection (off), and a paladin blessing (Might for warriors, rogues, hunters and paladins, Wisdom for the rest; changeable). Buffs your own class casts aren't offered.
+
+## Commands
+
+`/syb` (options), `/syb status`, `/syb test` (20 s preview), `/syb move` / `/syb lock`, `/syb reset`, `/syb unsnooze`, `/syb sound|bigtext|chat`, `/syb bedroll <minutes>`, `/syb ask whisper|party|off`, `/syb party on|off`, `/syb roles`, `/syb auras` (current buffs with ids), `/syb diag` (API support, known spells), `/syb log ...`.
+
+## Settings
+
+- Per character (`StackYourBuffsCharDB`): which reminders are on, preferred spells, watch modes and seen buffs.
+- Account-wide (`StackYourBuffsDB`): warning times, alerts, town rules, party settings, look, position.
+
+## Logging
+
+Same pattern as VendorPrinter. `Log.lua` writes to `StackYourBuffsLog` (last 5000 lines, DEBUG by default), saved on `/reload` or logout to `_forever_/WTF/Account/<ACCOUNT>/SavedVariables/StackYourBuffs.lua`. What's logged:
+- events, the reminder set whenever it changes, and the buff list (names + ids) whenever it changes
+- bag scans (Well Fed foods found), known spells, final warnings, losses, asks, clicks, settings and slash commands
+- errors, with their stack
+- spell ids in `Data.lua` that resolve to the wrong name
+
+`/syb log [n]`, `/syb log level <lvl>`, `/syb log echo [on|off]`, `/syb log clear`.
+
+## Files
+
+| File | Role |
+| --- | --- |
+| `Log.lua` | Logger, `SafeCall` error capture, `/syb log` |
+| `Core.lua` | Defaults, events, internal messages, secret-value helpers, combat deferral, sounds, center text, slash commands |
+| `Data.lua` | Reminder entries (class spells with all rank ids, group versions), party ask rules, bedroll/Well Fed ids, name resolution |
+| `Auras.lua` | Reads your buffs and weapon enchants (out of combat, only when readable), `/syb auras` |
+| `Bags.lua` | Well Fed foods (tooltip text; XP flag), poisons/stones/oils by name, bedroll count and cooldown |
+| `Roles.lua` | Automatic roles: inspect loop with talent-tree table, fight evidence (aggro, attacks, heals), forms, gear, group makeup; `/syb roles` |
+| `Rules.lua` | Turns all that into reminders; group buffs on the members who need them; warning stages, loss detection, food alert, death summary, watched buffs, party asks, `/syb status` |
+| `Display.lua` | The reminder row: secure click-to-fix buttons, colors, pulse, timers, tooltips, snooze, move mode, preview |
+| `Ask.lua` | The party ask row |
+| `Options.lua` | Options window, `/syb diag` |
+
+## Status / to verify in game (v0.1.0, 2026-11-18)
+
+Tested only under a mocked API (luajit). Still to check in game:
+- Do the Classic spell ids match Forever's? (`/syb diag` lists known spells; a mismatch is logged as WARN.)
+- Do secure buttons cast and use items with left-click-up?
+- What do Well Fed food tooltips say (the "experience" wording for XP food)?
+- Do the poison macros work?
+- Is `C_Secrets.ShouldAurasBeSecret` true in dungeons out of combat?
+- What are the camp object buff names? (They'll show up under "Other long buffs".)
+
+2026-11-20: group buffs on the members who need them (Thorns on the tank, Intellect/Spirit on mana users, Mark/Fortitude on everyone) with tank detection. Tested in the addon sandbox (use case `StackYourBuffs/party-buffs`, plus mage, shield, attacked-by-enemies, healer-by-heals, feral-in-bear and inspect-retry cases); not yet in game. To check in game: `/syb roles` in a group (does inspecting talents work on Forever?), party members' buffs readable out of combat, and the click landing on the named member.

@@ -64,6 +64,8 @@ local function ShowTooltip(b)
     local last = Ask.askedAt[ask.key]
     if last then GameTooltip:AddLine(("Asked %s ago."):format(ns.Clock(GetTime() - last)), 0.7, 0.7, 0.7) end
     GameTooltip:AddLine("Right-click: don't offer this buff for 30 min.", 0.6, 0.6, 0.6, true)
+    local dragKey = ns.Display.DragKey()
+    if dragKey then GameTooltip:AddLine(dragKey.label .. "+drag: move the rows.", 0.6, 0.6, 0.6, true) end
     GameTooltip:Show()
 end
 
@@ -79,11 +81,16 @@ local function CreateButton(i)
     b.bubble:SetSize(16, 16)
     b.text = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     b.text:SetPoint("TOP", b, "BOTTOM", 0, -2)
-    b:SetScript("OnEnter", function(self) ns.SafeCall("askTooltip", ShowTooltip, self) end)
+    b:SetScript("OnEnter", function(self) if not ns.Display.dragging then ns.SafeCall("askTooltip", ShowTooltip, self) end end)
     b:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    -- drag key + drag moves both rows (this one hangs under the reminder row)
+    b:RegisterForDrag("LeftButton")
+    b:SetScript("OnDragStart", function() if ns.Display.DragKeyDown() then ns.SafeCall("drag", ns.Display.StartDrag) end end)
+    b:SetScript("OnDragStop", function() ns.SafeCall("drag", ns.Display.StopDrag) end)
     b:SetScript("OnClick", function(self, mouse)
         ns.SafeCall("askClick", function()
             if not self.ask or self.ask.test then return end
+            if mouse == "LeftButton" and ns.Display.DragKeyDown() then return end   -- a drag-key click doesn't whisper
             if mouse == "RightButton" then
                 ns.Rules.snoozed[self.ask.key] = GetTime() + 1800
                 log.info("Ask %s snoozed 30 min", self.ask.key)

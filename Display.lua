@@ -44,13 +44,57 @@ end
 local moverText = mover:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 moverText:SetPoint("CENTER")
 moverText:SetText("Stack Your Buffs: drag to move, /syb lock when done")
-mover:SetScript("OnDragStart", function() if not ns.InLockdown() then holder:StartMoving() end end)
-mover:SetScript("OnDragStop", function()
+---------------------------------------------------------------------------
+-- Moving the rows: drag the blue box in move mode, or hold the drag key (Alt by default) and drag any icon.
+-- Both rows move together (the ask row hangs under this one). Not in combat: the icons are secure buttons.
+---------------------------------------------------------------------------
+Disp.DRAG_KEYS = {
+    ALT = { label = "Alt", prefix = "alt-", down = function() return IsAltKeyDown and IsAltKeyDown() end },
+    CTRL = { label = "Ctrl", prefix = "ctrl-", down = function() return IsControlKeyDown and IsControlKeyDown() end },
+    SHIFT = { label = "Shift", prefix = "shift-", down = function() return IsShiftKeyDown and IsShiftKeyDown() end },
+}
+
+-- The drag key's settings entry, or nil when dragging icons is off.
+function Disp.DragKey() return Disp.DRAG_KEYS[ns.db and ns.db.settings.dragKey or "ALT"] end
+function Disp.DragKeyDown()
+    local key = Disp.DragKey()
+    return key ~= nil and key.down() == true
+end
+
+-- Saved as the row's top-center on UIParent's bottom-left, so the row keeps growing from its middle.
+local function SavePosition()
+    local cx, top = holder:GetCenter(), holder:GetTop()
+    if not cx or not top then return end
+    ns.db.settings.point = { "TOP", "BOTTOMLEFT", math.floor(cx + 0.5), math.floor(top + 0.5) }
+    holder:ClearAllPoints()
+    holder:SetPoint("TOP", UIParent, "BOTTOMLEFT", ns.db.settings.point[3], ns.db.settings.point[4])
+    log.info("Rows moved to %d,%d (top center)", ns.db.settings.point[3], ns.db.settings.point[4])
+end
+
+local combatWarned = 0
+function Disp.StartDrag()
+    if Disp.dragging then return end
+    if ns.InLockdown() then
+        if GetTime() - combatWarned > 10 then
+            combatWarned = GetTime()
+            ns.Print("The rows can't be moved in combat.")
+        end
+        return
+    end
+    if GameTooltip then GameTooltip:Hide() end
+    holder:StartMoving()
+    Disp.dragging = true
+end
+
+function Disp.StopDrag()
+    if not Disp.dragging then return end
+    Disp.dragging = false
     holder:StopMovingOrSizing()
-    local point, _, relPoint, x, y = holder:GetPoint(1)
-    ns.db.settings.point = { point, relPoint, math.floor(x + 0.5), math.floor(y + 0.5) }
-    log.info("Row moved to %s/%s %d,%d", point, relPoint, x, y)
-end)
+    SavePosition()
+end
+
+mover:SetScript("OnDragStart", Disp.StartDrag)
+mover:SetScript("OnDragStop", Disp.StopDrag)
 
 ---------------------------------------------------------------------------
 -- Buttons
@@ -139,6 +183,8 @@ local function ShowTooltip(button)
         GameTooltip:AddLine("Watched buff: refresh it yourself (/syb options to change how it's watched).", 0.8, 0.8, 0.8, true)
     end
     GameTooltip:AddLine("Right-click: snooze 10 min. Shift+right-click: hide until the buff is back.", 0.6, 0.6, 0.6, true)
+    local dragKey = Disp.DragKey()
+    if dragKey then GameTooltip:AddLine(dragKey.label .. "+drag: move the rows.", 0.6, 0.6, 0.6, true) end
     GameTooltip:Show()
 end
 
@@ -184,12 +230,16 @@ local function CreateButton(i)
     b.text = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     b.text:SetPoint("TOP", b.bar, "BOTTOM", 0, -1)
 
-    b:SetScript("OnEnter", function(self) ns.SafeCall("tooltip", ShowTooltip, self) end)
+    b:SetScript("OnEnter", function(self) if not Disp.dragging then ns.SafeCall("tooltip", ShowTooltip, self) end end)
     b:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    b:RegisterForDrag("LeftButton")
+    b:SetScript("OnDragStart", function() if Disp.DragKeyDown() then ns.SafeCall("drag", Disp.StartDrag) end end)
+    b:SetScript("OnDragStop", function() ns.SafeCall("drag", Disp.StopDrag) end)
     b:SetScript("PostClick", function(self, mouse)
         ns.SafeCall("click", function()
             local rec = self.rec
             if not rec then return end
+            if mouse == "LeftButton" and Disp.DragKeyDown() then return end   -- a drag-key click doesn't act
             local label = rec.buffName or rec.entry.label
             if mouse == "RightButton" then
                 if IsShiftKeyDown() then ns.Rules.Hide(rec.key, label) else ns.Rules.Snooze(rec.key, 600, label) end
@@ -293,7 +343,12 @@ function Disp.ApplyLayout()
     holder:SetPoint(p[1], UIParent, p[2], p[3], p[4])
     holder:SetScale(s.scale)
     local size = s.iconSize
+    local dragKey = Disp.DragKey()
     for i, b in ipairs(Disp.buttons) do
+        -- With the drag key held, a left click does nothing (secure buttons read "alt-type1" before "type1";
+        -- an action type that doesn't exist is ignored), so a short Alt+click can't cast by accident.
+        for _, key in pairs(Disp.DRAG_KEYS) do b:SetAttribute(key.prefix .. "type1", nil) end
+        if dragKey then b:SetAttribute(dragKey.prefix .. "type1", "sybmove") end
         b:SetSize(size, size)
         b.glow:SetSize(size * 1.9, size * 1.9)
         b:ClearAllPoints()
@@ -372,6 +427,8 @@ end)
 -- smooth timers between evaluations
 local acc = 0
 holder:SetScript("OnUpdate", function(_, elapsed)
+    -- the icon being dragged can be hidden mid-drag (its reminder got fixed): stop when the button is released
+    if Disp.dragging and IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then ns.SafeCall("drag", Disp.StopDrag) end
     acc = acc + elapsed
     if acc < 0.25 then return end
     acc = 0
@@ -414,7 +471,9 @@ ns.Listen("SET_LOCKED", function(locked)
     if locked then mover:Hide() else mover:Show() end
     Apply(ns.Rules.reminders)
     ns.Fire("ASK_LOCKED", locked)
-    ns.Print(locked and "Rows locked." or "Drag the blue boxes to move the rows. /syb lock when done.")
+    local dragKey = Disp.DragKey()
+    ns.Print(locked and "Rows locked." or ("Drag the blue boxes to move the rows. /syb lock when done.%s")
+        :format(dragKey and (" Any time: " .. dragKey.label .. "+drag an icon.") or ""))
 end)
 
 ns.Listen("LAYOUT", Disp.ApplyLayout)

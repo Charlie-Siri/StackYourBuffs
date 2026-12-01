@@ -290,6 +290,10 @@ function Rebuild()
         function() return 24 end, function() return 64 end, 4, " px")
     Stepper("Scale", function() return s.scale end, function(v) s.scale = math.floor(v * 10 + 0.5) / 10 ns.Fire("LAYOUT") end,
         function() return 0.5 end, function() return 2 end, 0.1, "")
+    Cycle("Move rows with:", {
+        { value = "ALT", text = "Alt + drag an icon" }, { value = "CTRL", text = "Ctrl + drag an icon" },
+        { value = "SHIFT", text = "Shift + drag an icon" }, { value = "OFF", text = "Off (Move rows button only)" },
+    }, function() return s.dragKey end, function(v) s.dragKey = v ns.Fire("LAYOUT") end)
 
     content:SetHeight(-y + 20)
 end

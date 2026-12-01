@@ -531,7 +531,8 @@ end
 local function CanBuff(unit)
     return ns.Yes(UnitIsConnected, unit) and not ns.Yes(UnitIsDeadOrGhost, unit)
         and (not UnitIsVisible or ns.Yes(UnitIsVisible, unit))
-        and (not UnitInRange or select(2, pcall(UnitInRange, unit)) ~= false)
+        -- UnitInRange can return a secret boolean (in groups, in combat): ns.Read turns that into nil = "maybe"
+        and (not UnitInRange or ns.Read(UnitInRange, unit) ~= false)
 end
 
 -- Returns the reminder (or nil) and whether the buff is on you (nil when it isn't for you, so no loss alerts).

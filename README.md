@@ -19,6 +19,7 @@ WoW Forever addon: keeps your own buffs up. A row of icons near the top of the s
 - **Left-click** fixes it: casts your highest known rank on yourself, eats the best Well Fed food in your bags, unrolls the bedroll, or applies a poison, stone or oil (`/use item` + `/use 16|17`).
 - **Right-click** snoozes it for 10 minutes. **Shift+right-click** hides it until the buff is back. `/syb unsnooze` brings everything back.
 - **Hovering** shows what's wrong, what the click will do, and notes like "dismount first" or "the bag can't be unrolled in towns".
+- **Alt+drag** any icon moves both rows anywhere on the screen (no need to unlock); the position is saved. A short Alt+click does nothing, so it can't cast by accident. Not in combat (the game locks secure buttons). Change the key with `/syb dragkey alt|ctrl|shift|off` or in the options (Look > Move rows with). `/syb move` (drag the blue box) still works.
 
 ## What's covered
 
@@ -72,7 +73,7 @@ Covered: Fortitude, Mark of the Wild, Arcane Intellect and Divine Spirit (mana u
 
 ## Commands
 
-`/syb` (options), `/syb status`, `/syb test` (20 s preview), `/syb move` / `/syb lock`, `/syb reset`, `/syb unsnooze`, `/syb sound|bigtext|chat`, `/syb bedroll <minutes>`, `/syb ask whisper|party|off`, `/syb party on|off`, `/syb roles`, `/syb auras` (current buffs with ids), `/syb diag` (API support, known spells), `/syb log ...`.
+`/syb` (options), `/syb status`, `/syb test` (20 s preview), `/syb move` / `/syb lock`, `/syb dragkey alt|ctrl|shift|off`, `/syb reset`, `/syb unsnooze`, `/syb sound|bigtext|chat`, `/syb bedroll <minutes>`, `/syb ask whisper|party|off`, `/syb party on|off`, `/syb roles`, `/syb auras` (current buffs with ids), `/syb diag` (API support, known spells), `/syb log ...`.
 
 ## Settings
 
@@ -115,3 +116,5 @@ Tested only under a mocked API (luajit). Still to check in game:
 - What are the camp object buff names? (They'll show up under "Other long buffs".)
 
 2026-11-20: group buffs on the members who need them (Thorns on the tank, Intellect/Spirit on mana users, Mark/Fortitude on everyone) with tank detection. Tested in the addon sandbox (use case `StackYourBuffs/party-buffs`, plus mage, shield, attacked-by-enemies, healer-by-heals, feral-in-bear and inspect-retry cases); not yet in game. To check in game: `/syb roles` in a group (does inspecting talents work on Forever?), party members' buffs readable out of combat, and the click landing on the named member.
+
+2026-11-29: hold Alt (or Ctrl/Shift, `/syb dragkey`) and drag any icon to move the rows, without unlocking. The position is now saved as the row's top center, so the row keeps growing from its middle. Tested in the addon sandbox (new use case `StackYourBuffs/alt-drag`; `buff-reminders`, `move-the-bar` and `party-buffs` still pass). To check in game: Alt+drag moves the rows, a short Alt+click on an icon does nothing (it relies on the game ignoring an unknown secure action type, `alt-type1 = "sybmove"`; if it shows a Lua error, tell me), and the row stays where you left it after `/reload`.

@@ -14,6 +14,7 @@ local DB_DEFAULTS = {
         point = { "TOP", "TOP", 0, -150 },   -- anchor on UIParent: point, relativePoint, x, y
         askPoint = nil,                      -- nil = under the main row
         locked = true,
+        dragKey = "ALT",     -- hold it and drag any icon to move the rows: ALT, CTRL, SHIFT or OFF
         -- alerts
         sound = true,        -- one sound when a buff falls off, enters its final warning, or food is ready to eat
         bigText = true,      -- center-screen text for the important ones (bedroll final warning, buff lost)
@@ -288,6 +289,7 @@ local HELP = {
     "/syb status - what is tracked right now and why",
     "/syb test - show a preview of every reminder for 20 s",
     "/syb move | lock - drag the reminder rows",
+    "/syb dragkey alt|ctrl|shift|off - hold it and drag any icon to move the rows (default alt)",
     "/syb reset - put the rows back in their default place",
     "/syb unsnooze - bring back snoozed and hidden reminders",
     "/syb sound | bigtext | chat - toggle alerts",
@@ -324,6 +326,17 @@ SlashCmdList.STACKYOURBUFFS = function(input)
             ns.Fire("SET_LOCKED", false)
         elseif cmd == "lock" then
             ns.Fire("SET_LOCKED", true)
+        elseif cmd == "dragkey" or cmd == "drag" then
+            local key = rest:upper():gsub("CONTROL", "CTRL")
+            if key == "ALT" or key == "CTRL" or key == "SHIFT" or key == "OFF" then
+                ns.db.settings.dragKey = key
+                ns.Fire("LAYOUT")
+                ns.Print(key == "OFF" and "Dragging icons is off (/syb move still works)."
+                    or ("Hold %s and drag any icon to move the rows."):format(ns.Display.DRAG_KEYS[key].label))
+            else
+                local cur = ns.Display.DragKey()
+                ns.Print("Drag key: %s. Use /syb dragkey alt|ctrl|shift|off.", cur and cur.label or "off")
+            end
         elseif cmd == "reset" then
             ns.db.settings.point = { "TOP", "TOP", 0, -150 }
             ns.db.settings.askPoint = nil

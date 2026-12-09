@@ -111,6 +111,8 @@ local function ActionText(rec)
             return ("eat %s (x%d)%s"):format(rec.use.name, rec.use.count or 1, rec.use.xp and ", +5% kill XP" or "")
         elseif e.kind == "bedroll" then
             return "unroll the Cozy Sleeping Bag (15 s), then lie on it: +1 stack per minute, 3/3 in 3 min"
+        elseif e.kind == "itembuff" then
+            return e.action or ("use the %s"):format(e.label)
         else
             return ("apply %s (x%d) to your %s"):format(rec.use.name, rec.use.count or 1,
                 rec.use.slot == 17 and "off hand" or "main hand")
@@ -179,6 +181,8 @@ local function ShowTooltip(button)
         else
             GameTooltip:AddLine("You have no Cozy Sleeping Bag: ask your group to unroll one.", 0.8, 0.8, 0.8, true)
         end
+    elseif rec.entry.kind == "itembuff" and not rec.frozen and rec.use and rec.use.cooldown and rec.use.cooldown > 0 then
+        GameTooltip:AddLine(("The %s is ready again in %s."):format(rec.entry.label, ns.Clock(rec.use.cooldown)), 0.8, 0.8, 0.8)
     elseif rec.entry.kind == "other" then
         GameTooltip:AddLine("Watched buff: refresh it yourself (/syb options to change how it's watched).", 0.8, 0.8, 0.8, true)
     end
@@ -320,7 +324,7 @@ local function Paint(b, rec, now)
     if rec.state == "missing" then
         local e = rec.entry
         text = rec.lostAt and "GONE" or (e.kind == "food" and (rec.use and "EAT" or "NO FOOD"))
-            or (e.kind == "bedroll" and "UNROLL") or (rec.cast and "CAST") or (rec.use and "APPLY") or "MISSING"
+            or (e.kind == "bedroll" and "UNROLL") or (e.verb and rec.use and e.verb) or (rec.cast and "CAST") or (rec.use and "APPLY") or "MISSING"
     elseif remaining then
         text = ns.Short(remaining)
     end

@@ -201,6 +201,9 @@ function Rebuild()
                 tip = "Warns before Well Fed runs out, and tells you when you have Well Fed food in your bags but aren't Well Fed. Nutritious food gives +5% kill XP. Waits until you leave town (see Warnings)."
             elseif entry.kind == "bedroll" then
                 tip = "Cozy Sleeping Bag: early warning, then a final warning (sound + center text) before Well-Rested runs out, and a reminder below 3/3 stacks when the bag is ready. One minute on the bag before it ends gives a fresh 2 h."
+            elseif entry.kind == "itembuff" then
+                tip = ("While the %s is in your bags: a USE icon when its buff (%s) is missing, and the usual warnings before it runs out. Not in inns and cities."):format(
+                    entry.label, entry.also and entry.also[1] and (entry.also[1].localName or entry.also[1].name) or "?")
             end
             Check(label, function() return R.Enabled(entry.key, entry.default) end,
                 function(v) c.families[entry.key] = v end, 0, tip)

@@ -1,6 +1,6 @@
 # Stack Your Buffs
 
-WoW Forever addon: keeps your own buffs up. A row of icons near the top of the screen shows only what needs attention, and clicking an icon fixes it. Covers class buffs, Well Fed food (+5% kill XP), the Cozy Sleeping Bag (+3% XP), weapon poisons, imbues, stones and oils, and any other long buff you get. When you're grouped, a second row lets you ask party members for buffs their class can give.
+WoW Forever addon: keeps your own buffs up. A row of icons near the top of the screen shows only what needs attention, and clicking an icon fixes it. Covers class buffs, Well Fed food (+5% kill XP), the Cozy Sleeping Bag (+3% XP), the Elemental Attractor, weapon poisons, imbues, stones and oils, and any other long buff you get. When you're grouped, a second row lets you ask party members for buffs their class can give.
 
 ## Install
 
@@ -12,11 +12,11 @@ WoW Forever addon: keeps your own buffs up. A row of icons near the top of the s
 | --- | --- | --- |
 | soon | gold border, slow pulse, timer + bar | early warning (quiet) |
 | final | orange border, fast pulse | final warning: sound + chat line (+ center-screen text for the bedroll and food), once per buff application |
-| missing | red border, strong pulse, "CAST" / "EAT" / "UNROLL" / "APPLY" | the buff is gone and you can fix it |
+| missing | red border, strong pulse, "CAST" / "EAT" / "UNROLL" / "USE" / "APPLY" | the buff is gone and you can fix it |
 | low | blue border, "1/3" | bedroll below 3/3 while the bag is ready |
 | frozen | dimmed, no pulse | buffs can't be read (combat, or the game hides them in dungeons/battlegrounds). Timers keep counting from the last good read; final warnings still come, marked "about" |
 
-- **Left-click** fixes it: casts your highest known rank on yourself, eats the best Well Fed food in your bags, unrolls the bedroll, or applies a poison, stone or oil (`/use item` + `/use 16|17`).
+- **Left-click** fixes it: casts your highest known rank on yourself, eats the best Well Fed food in your bags, unrolls the bedroll, uses the Elemental Attractor, or applies a poison, stone or oil (`/use item` + `/use 16|17`).
 - **Right-click** snoozes it for 10 minutes. **Shift+right-click** hides it until the buff is back. `/syb unsnooze` brings everything back.
 - **Hovering** shows what's wrong, what the click will do, and notes like "dismount first" or "the bag can't be unrolled in towns".
 - **Alt+drag** any icon moves both rows anywhere on the screen (no need to unlock); the position is saved. A short Alt+click does nothing, so it can't cast by accident. Not in combat (the game locks secure buttons). Change the key with `/syb dragkey alt|ctrl|shift|off` or in the options (Look > Move rows with). `/syb move` (drag the blue box) still works.
@@ -27,6 +27,7 @@ WoW Forever addon: keeps your own buffs up. A row of icons near the top of the s
 | --- | --- | --- |
 | Well Fed | on | Warning windows: 3 min (early) and 1 min (final). When you have Well Fed food in your bags but aren't Well Fed: one chat line + a chime + the EAT icon. XP foods (tooltip mentions experience) are picked first, then the highest-level food. Waits until you leave inns and cities. Off at the level cap (toggle). |
 | Cozy Sleeping Bag | on | Well-Rested (spell 429959, item 211527). Early warning at 10 min, **final warning at 3 min** (sound, center text, chat; it can't be set below 3). Also shows "low" below 3/3 when the bag is ready and you're not resting. One minute on the bag before it ends gives a fresh 2 h. Hidden at the level cap, without a bag (unless the buff is running out), and while the bag is on cooldown. |
+| Elemental Attractor | on | Magical Awareness (spell 1297774, item 281371): 2 h, lets Motes of Unstable Magic drop from skilled spellcasters and bosses. A **USE** icon when the buff is missing and the Attractor is in your bags (click uses it); early and final warnings before it runs out. Never in inns and cities. Hidden without the item. |
 | Class buffs | per class | Mage: Arcane Intellect, armor. Priest: Fortitude, Inner Fire, Divine Spirit, Shadowform (Shadow Protection off). Druid: Mark of the Wild, Thorns (Omen of Clarity left out: a passive proc). Paladin: blessing, aura (Righteous Fury off). Hunter: aspect, Trueshot Aura. Warlock: Demon Armor/Skin. Shaman: Lightning Shield, weapon imbue. Warrior: Battle Shout (off: 2 min buff). Group versions (Arcane Brilliance, Prayer of Fortitude, Gift of the Wild, Greater Blessings...) count. |
 | Rogue poisons | on | Main and off hand, the highest-rank poison in your bags. "Final" also at 5 charges or fewer. |
 | Weapon stone/oil | off | Other classes, main hand. |

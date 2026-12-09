@@ -28,6 +28,8 @@ D.EATING = { name = "Food", ids = { 433, 434, 435, 1127, 1129, 1131, 2639, 5004,
 --   poison  a weapon enchant from an item in your bags (rogue poisons, sharpening stones, oils)
 --   food    Well Fed
 --   bedroll Cozy Sleeping Bag's Well-Rested
+--   itembuff a buff you get by using an item you keep in your bags (item = its id; the buff goes in `also`).
+--            Only reminded while the item is in your bags, and never in inns and cities.
 -- permanent: no duration (stays until cancelled). short: lasts under 10 min. ownOnly: must be your own cast.
 -- travel: options that satisfy the reminder but are never cast by it (Aspect of the Cheetah / Pack).
 -- targets: who the buff is for in a group: "all", "mana" (mana users), "tank". Solo (or with party buffs off) it is
@@ -36,6 +38,13 @@ D.ENTRIES = {
     ---------------------------------------------------------------- everyone
     { key = "FOOD", kind = "food", label = "Well Fed", default = true, order = 1 },
     { key = "BEDROLL", kind = "bedroll", label = "Cozy Sleeping Bag", default = true, order = 2 },
+    -- Elemental Attractor (WoW Forever, from Nuara Tremorhoof's quest "Unstable Magic"): using it gives Magical
+    -- Awareness for 2 h, which lets Motes of Unstable Magic drop from skilled spellcasters and powerful enemies.
+    -- Ids from the client's hotfix cache and the user's own aura log (Magical Awareness#1297774, 2h00, icon 4638533).
+    { key = "ELEMENTAL_ATTRACTOR", kind = "itembuff", label = "Elemental Attractor", default = true, order = 3,
+      item = 281371, icon = 893777, verb = "USE",
+      action = "use the Elemental Attractor: Magical Awareness for 2 h, so Motes of Unstable Magic drop from casters and bosses",
+      also = { { name = "Magical Awareness", ids = { 1297774 } } } },
     { key = "WEAPON_MH", kind = "poison", label = "Weapon buff (main hand)", default = false, slot = 16, order = 90,
       notClass = { ROGUE = true, SHAMAN = true },
       items = { "Sharpening Stone", "Weightstone", "Wizard Oil", "Mana Oil" } },
@@ -225,6 +234,18 @@ function D.Resolve()
     D.byKey = {}
     for _, entry in ipairs(D.ENTRIES) do D.byKey[entry.key] = entry end
     log.info("Resolved %d spells for %d reminder entries (bedroll buff: %s)", count, #D.ENTRIES, D.BEDROLL.localName)
+    -- A buff watched as an "other long buff" before it got its own reminder (Magical Awareness before 0.2.0):
+    -- drop it from that list so it isn't reminded twice.
+    for name, seen in pairs(ns.char and ns.char.seen or {}) do
+        for _, entry in ipairs(D.ENTRIES) do
+            if entry.names[name] or (seen.spellId and entry.idSet[seen.spellId]) then
+                ns.char.seen[name] = nil
+                if ns.char.watch then ns.char.watch[name] = nil end
+                log.info("'%s' has its own reminder now (%s): removed from the other long buffs", name, entry.label)
+                break
+            end
+        end
+    end
 end
 
 ns.Listen("LOADED", D.Resolve)

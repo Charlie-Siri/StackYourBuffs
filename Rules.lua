@@ -234,6 +234,26 @@ function Eval.bedroll(entry, ctx)
     return { state = "missing", icon = B.icon, buffName = B.localName or B.buffName, use = use }, false
 end
 
+-- A buff from an item you keep in your bags (Elemental Attractor): reminded only while you have the item.
+function Eval.itembuff(entry, ctx)
+    local have = ns.Bags.Count(entry.item) > 0
+    local cooldown = have and ns.Bags.Cooldown(entry.item) or 0
+    local icon = (C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(entry.item)) or entry.icon
+    local use = have and { item = entry.item, name = ns.Bags.names[entry.item] or entry.label, cooldown = cooldown }
+    local aura = ns.Auras.FindEntry(entry)
+    if aura then
+        if aura.expires <= 0 then return nil, true end
+        local remaining = aura.expires - ctx.now
+        local lead, final = Windows("spell", aura.duration)
+        local state = Stage(remaining, lead, final)
+        if not state then return nil, true end
+        return { state = state, remaining = remaining, duration = aura.duration, icon = icon, buffName = entry.label,
+            auraName = aura.name, use = use }, true
+    end
+    if not have then return nil, false end
+    return { state = "missing", icon = icon, buffName = entry.label, use = use }, false
+end
+
 -- Town rules: XP buffs wait until you leave (except the bedroll's final warning); short buffs don't nag in town.
 local function Suppressed(entry, rec, ctx)
     local s = ns.db.settings
@@ -242,6 +262,7 @@ local function Suppressed(entry, rec, ctx)
             return not (entry.kind == "bedroll" and rec.state == "final")
         end
         if entry.short and s.hideShortInTowns then return true end
+        if entry.kind == "itembuff" then return true end   -- nothing to collect in town: remind once you're out
     end
     return false
 end
@@ -272,6 +293,7 @@ local function Fix(entry, rec)
         return ("click the icon to eat %s%s"):format(rec.use.name, rec.use.xp and " (+5% XP)" or "")
     end
     if rec.use and entry.kind == "bedroll" then return "click the icon to unroll the bag and lie on it for a minute" end
+    if rec.use and entry.kind == "itembuff" then return ("click the icon to use the %s"):format(entry.label) end
     if rec.use then return ("click the icon to apply %s"):format(rec.use.name) end
     return nil
 end

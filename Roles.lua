@@ -30,7 +30,7 @@ local TREE_ROLE = {
     ROGUE   = { "DAMAGER", "DAMAGER", "DAMAGER" },
     HUNTER  = { "DAMAGER", "DAMAGER", "DAMAGER" },
 }
--- Retail spec ids -> role, for clients with GetInspectSpecialization (GetSpecializationRoleByID covers the rest).
+-- Retail spec ids -> role: the last resort, when the client's GetSpecializationInfoByID/GetSpecializationRoleByID say nothing.
 local SPEC_ROLE = {
     [71] = "DAMAGER", [72] = "DAMAGER", [73] = "TANK", [65] = "HEALER", [66] = "TANK", [70] = "DAMAGER",
     [256] = "HEALER", [257] = "HEALER", [258] = "DAMAGER", [102] = "DAMAGER", [103] = "DAMAGER", [104] = "TANK",
@@ -102,10 +102,46 @@ local function RoleFromTrees(class, points)
     return roles[tab], ("%d points in tree %d"):format(best, tab)
 end
 
-local function SpecRoleOf(specID)
+-- Specs. WoW Forever's talent window is retail's (Blizzard_PlayerSpells): no talent tabs (GetTalentTabInfo) and no
+-- global GetSpecialization, so until 0.3.1 nobody was ever inspected and your own talents read as nothing. Specs
+-- come from C_SpecializationInfo (you) and GetInspectSpecialization (others), as VuhDo does on Forever.
+local function SpecAPI(name)
+    local SI = C_SpecializationInfo
+    return (SI and type(SI[name]) == "function" and SI[name]) or (type(_G[name]) == "function" and _G[name]) or nil
+end
+
+-- Spec id -> role ("FERAL" for a druid's Feral spec: tank or damage, decided by what the druid does), "spec <name>".
+local function SpecRoleOf(specID, class)
     specID = ns.Num(specID)
     if not specID or specID == 0 then return nil end
-    return SPEC_ROLE[specID] or (GetSpecializationRoleByID and ns.Read(GetSpecializationRoleByID, specID)) or nil
+    local name, role
+    if GetSpecializationInfoByID then
+        local ok, _, n, _, _, r = pcall(GetSpecializationInfoByID, specID)
+        if ok then name, role = ns.Value(n), ns.Value(r) end
+    end
+    local why = "spec " .. tostring(name or specID)
+    if class == "DRUID" and name and name:find("Feral") then return "FERAL", why end
+    -- the client's own answer first (Forever may use its own spec ids), the retail table last
+    if role ~= "TANK" and role ~= "HEALER" and role ~= "DAMAGER" then
+        role = GetSpecializationRoleByID and ns.Read(GetSpecializationRoleByID, specID)
+    end
+    if role ~= "TANK" and role ~= "HEALER" and role ~= "DAMAGER" then role = SPEC_ROLE[specID] end
+    if role ~= "TANK" and role ~= "HEALER" and role ~= "DAMAGER" then return nil end
+    return role, why
+end
+
+-- Your own spec: role, why, spec id, spec name.
+local function OwnSpec()
+    local getSpec, getInfo = SpecAPI("GetSpecialization"), SpecAPI("GetSpecializationInfo")
+    if not (getSpec and getInfo) then return nil end
+    local index = ns.Num(ns.Read(getSpec))
+    if not index or index == 0 then return nil end
+    local ok, id, name, _, _, role = pcall(getInfo, index)
+    if not ok then return nil end
+    id, name, role = ns.Num(id), ns.Value(name), ns.Value(role)
+    local r, why = SpecRoleOf(id, ClassOf("player"))
+    if not r and (role == "TANK" or role == "HEALER" or role == "DAMAGER") then r, why = role, "spec " .. tostring(name) end
+    return r, why, id, name
 end
 
 local function HasShield(unit)
@@ -136,12 +172,21 @@ local function InspectTick()
         log.debug("Inspect of %s got no answer; will retry", tostring(current.name))
         current = nil
     end
-    if current or not ns.Yes(IsInGroup) or ns.InCombat() or not (NotifyInspect and GetTalentTabInfo) then return end
+    if current or not ns.Yes(IsInGroup) or ns.InCombat() then return end
+    if not (NotifyInspect and (GetInspectSpecialization or GetTalentTabInfo)) then
+        if not Roles.noInspectLogged then
+            Roles.noInspectLogged = true
+            log.warn("Can't inspect on this client (NotifyInspect %s, GetInspectSpecialization %s, GetTalentTabInfo %s): roles come from what's seen",
+                type(NotifyInspect), type(GetInspectSpecialization), type(GetTalentTabInfo))
+        end
+        return
+    end
     if InspectFrame and InspectFrame.IsShown and InspectFrame:IsShown() then return end   -- you are inspecting someone
     for _, unit in ipairs(Roles.Members()) do
+        -- CanInspect/CheckInteractDistance may answer nil or a secret value: only a plain "no" skips the member
         if unit ~= "player" and NeedsInspect(unit) and ns.Yes(UnitIsConnected, unit)
-            and (not CanInspect or ns.Yes(CanInspect, unit))
-            and (not CheckInteractDistance or ns.Yes(CheckInteractDistance, unit, 1)) then
+            and (not CanInspect or ns.Read(CanInspect, unit) ~= false)
+            and (not CheckInteractDistance or ns.Read(CheckInteractDistance, unit, 1) ~= false) then
             current = { unit = unit, guid = GUID(unit), name = Name(unit), at = GetTime() }
             local ok = pcall(NotifyInspect, unit)
             log.debug("Inspecting %s (%s): %s", tostring(current.name), unit, ok and "sent" or "failed")
@@ -157,11 +202,10 @@ local function OnInspectReady(_, guid)
     current = nil
     local class = ClassOf(unit)
     local role, why
-    if GetInspectSpecialization then
-        role = SpecRoleOf(ns.Read(GetInspectSpecialization, unit))
-        why = role and "spec"
-    end
-    if not role then role, why = RoleFromTrees(class, TreePoints(true)) end
+    local specID = GetInspectSpecialization and ns.Num(ns.Read(GetInspectSpecialization, unit))
+    if specID and specID > 0 then role, why = SpecRoleOf(specID, class) end
+    if not role and GetTalentTabInfo then role, why = RoleFromTrees(class, TreePoints(true)) end
+    if not role then log.debug("Inspect of %s: spec %s, no role from it", tostring(Name(unit)), tostring(specID)) end
     local entry = { name = Name(unit), class = class, role = role, why = why, shield = HasShield(unit), at = time(),
         level = ns.Num(ns.Read(UnitLevel, unit)) }
     Cache()[guid] = entry
@@ -248,15 +292,16 @@ end
 -- Talent role for a member: yours read directly, others from the inspect cache.
 local function TalentRole(unit)
     if unit == "player" then
-        local spec = GetSpecialization and ns.Read(GetSpecialization)
-        local specID = spec and GetSpecializationInfo and ns.Read(GetSpecializationInfo, spec)
-        local role = SpecRoleOf(specID)
-        if role then return role, "your spec" end
+        local role, why = OwnSpec()
+        if role then return role, "your " .. why end
         local r, why = RoleFromTrees(ClassOf("player"), TreePoints(false))
         return r, why and ("your talents: " .. why)
     end
     local c = Cache()[GUID(unit) or ""]
-    if c and c.role then return c.role, "talents: " .. (c.why or "?"), c end
+    if c and c.role then
+        local why = c.why or "?"
+        return c.role, why:find("^spec ") and why or ("talents: " .. why), c
+    end
     return nil, nil, c
 end
 
@@ -409,6 +454,17 @@ ns.On("PLAYER_REGEN_ENABLED", function()
 end)
 ns.On("INSPECT_READY", OnInspectReady)
 ns.On("UNIT_SPELLCAST_SUCCEEDED", OnCast)
+-- Once per session: which talent API this client has, and what your own spec reads as (for the log).
+ns.Listen("LOGIN", function()
+    ns.After(3, "talentApi", function()
+        local role, why, id, name = OwnSpec()
+        local trees = TreePoints(false)
+        log.info("Talent API: C_SpecializationInfo %s, GetInspectSpecialization %s, GetTalentTabInfo %s, NotifyInspect %s; your spec %s (%s) -> %s%s",
+            type(C_SpecializationInfo), type(GetInspectSpecialization), type(GetTalentTabInfo), type(NotifyInspect),
+            tostring(name), tostring(id), tostring(role or "no role"),
+            trees and (", talent tabs " .. table.concat(trees, "/")) or "")
+    end)
+end)
 ns.Listen("LOADED", function()
     C_Timer.NewTicker(1, function() ns.SafeCall("WatchFight", WatchFight) end)
     C_Timer.NewTicker(INSPECT_EVERY, function() ns.SafeCall("InspectTick", InspectTick) end)

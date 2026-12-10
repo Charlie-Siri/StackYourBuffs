@@ -110,7 +110,14 @@ function A.ReadWeapons()
         local w = A.weapon[slot] or {}
         A.weapon[slot] = w
         local item = Num(ns.Read(GetInventoryItemID, "player", slot))
-        w.equipped, w.isWeapon = item ~= nil, IsWeapon(item)
+        w.equipped, w.isWeapon, w.item = item ~= nil, IsWeapon(item), item
+        -- hidden from addons right now (Forever can do that in instances): keep the last read, don't guess "none"
+        if has ~= nil and Value(has) == nil then
+            if not w.unknown then log.info("Weapon slot %d enchant can't be read right now: keeping the last state", slot) end
+            w.unknown = true
+            return
+        end
+        w.unknown = nil
         has, ms = Value(has), Num(ms)
         local was = w.has
         w.has = has == true or has == 1

@@ -170,10 +170,39 @@ function Eval.imbue(entry, ctx)
     return { state = "missing", icon = SpellIcon(cast), buffName = cast.localName, cast = cast }, false
 end
 
+-- Oils and stones that fit the weapon in `slot`, best first for you: healers Mana Oil, casters Wizard Oil, everyone
+-- else a stone of the right kind (Sharpening Stone on edged weapons, Weightstone on blunt ones), then any oil.
+local function WeaponItems(slot, ctx)
+    local W = D.WEAPON_ITEMS
+    local w = ns.Auras.weapon[slot]
+    local get = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+    local sub
+    if w and w.item and get then
+        local ok, _, _, _, _, _, _, subclass = pcall(get, w.item)
+        sub = ok and ns.Num(subclass) or nil
+    end
+    if sub and D.NO_BUFF_WEAPONS[sub] then return {} end
+    local stones = {}
+    if not sub or not D.BLUNT_WEAPONS[sub] then for _, n in ipairs(W.sharp) do stones[#stones + 1] = n end end
+    if not sub or not D.SHARP_WEAPONS[sub] then for _, n in ipairs(W.blunt) do stones[#stones + 1] = n end end
+    local healer = ns.Roles and ns.Roles.IsHealer and ns.Roles.IsHealer("player")
+    local caster = D.CASTER_CLASSES[ctx.class] or healer
+    local oils = healer and W.healOils or W.spellOils
+    local out = {}
+    local function Add(list) for _, n in ipairs(list) do out[#out + 1] = n end end
+    if caster then Add(oils); Add(stones) else Add(stones); Add(oils) end
+    Add(W.otherOils)
+    return out
+end
+R.WeaponItems = WeaponItems
+
 function Eval.poison(entry, ctx)
     local w = ns.Auras.weapon[entry.slot]
     if not (w and w.equipped and w.isWeapon) then return nil, nil end
-    local item, itemName, count = ns.Bags.FindByName(entry.items)
+    if w.unknown then return nil, nil end   -- can't be read right now: no guess either way
+    local items = entry.weaponItem and WeaponItems(entry.slot, ctx) or entry.items
+    if #items == 0 then return nil, nil end  -- a wand or a fishing pole: nothing to put on it
+    local item, itemName, count = ns.Bags.FindByName(items)
     local icon = item and ((C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(item)) or
         (GetItemIcon and GetItemIcon(item))) or 136242
     local use = item and { item = item, name = itemName, count = count, slot = entry.slot }
@@ -254,7 +283,8 @@ function Eval.itembuff(entry, ctx)
     return { state = "missing", icon = icon, buffName = entry.label, use = use }, false
 end
 
--- Town rules: XP buffs wait until you leave (except the bedroll's final warning); short buffs don't nag in town.
+-- Town rules: XP buffs wait until you leave (except the bedroll's final warning); short buffs, item buffs and weapon
+-- oils, stones and poisons don't nag in town (inns and cities, i.e. resting). Instances and the open world: all of them.
 local function Suppressed(entry, rec, ctx)
     local s = ns.db.settings
     if ctx.resting then
@@ -263,6 +293,8 @@ local function Suppressed(entry, rec, ctx)
         end
         if entry.short and s.hideShortInTowns then return true end
         if entry.kind == "itembuff" then return true end   -- nothing to collect in town: remind once you're out
+        -- oils, stones and poisons last 30 min: none of them in inns and cities, they show once you head out
+        if entry.kind == "poison" then return true end
     end
     return false
 end

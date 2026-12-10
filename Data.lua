@@ -45,9 +45,12 @@ D.ENTRIES = {
       item = 281371, icon = 893777, verb = "USE",
       action = "use the Elemental Attractor: Magical Awareness for 2 h, so Motes of Unstable Magic drop from casters and bosses",
       also = { { name = "Magical Awareness", ids = { 1297774 } } } },
-    { key = "WEAPON_MH", kind = "poison", label = "Weapon buff (main hand)", default = false, slot = 16, order = 90,
-      notClass = { ROGUE = true, SHAMAN = true },
-      items = { "Sharpening Stone", "Weightstone", "Wizard Oil", "Mana Oil" } },
+    -- Weapon oils and stones: reminded only while one is in your bags (and usable on that weapon), never in inns and
+    -- cities (they last 30 min: put them on when you head out). Which one: see Rules' WeaponItems.
+    { key = "WEAPON_MH", kind = "poison", label = "Weapon oil or stone (main hand)", default = true, slot = 16, order = 90,
+      notClass = { ROGUE = true, SHAMAN = true }, weaponItem = true },
+    { key = "WEAPON_OH", kind = "poison", label = "Weapon oil or stone (off hand)", default = true, slot = 17, order = 91,
+      notClass = { ROGUE = true, SHAMAN = true }, weaponItem = true },
 
     ---------------------------------------------------------------- mage
     { key = "MAGE_INTELLECT", class = "MAGE", kind = "spell", label = "Arcane Intellect", default = true, targets = "mana",
@@ -180,6 +183,21 @@ D.BLESSING_FOR = {
     MAGE = "Blessing of Wisdom", PRIEST = "Blessing of Wisdom", WARLOCK = "Blessing of Wisdom",
     DRUID = "Blessing of Wisdom", SHAMAN = "Blessing of Wisdom",
 }
+-- Weapon oils and stones (names are matched inside item names, so every rank counts: Minor/Lesser/Brilliant/Blessed
+-- Wizard Oil, Rough to Dense/Elemental/Consecrated Sharpening Stone...). Stones only on the weapons they fit.
+D.WEAPON_ITEMS = {
+    healOils = { "Mana Oil", "Wizard Oil" },                  -- healers: healing and mana first
+    spellOils = { "Wizard Oil", "Mana Oil" },                 -- casters: spell damage first
+    otherOils = { "Shadow Oil", "Frost Oil" },
+    sharp = { "Sharpening Stone" },                           -- edged weapons
+    blunt = { "Weightstone" },                                -- blunt weapons
+}
+D.CASTER_CLASSES = { MAGE = true, PRIEST = true, WARLOCK = true, DRUID = true }
+-- Weapon subclass (GetItemInfoInstant) -> which stone fits. Others (fist weapons...) try both.
+D.SHARP_WEAPONS = { [0] = true, [1] = true, [6] = true, [7] = true, [8] = true, [15] = true }   -- axes, polearms, swords, daggers
+D.BLUNT_WEAPONS = { [4] = true, [5] = true, [10] = true }                                    -- maces, staves
+D.NO_BUFF_WEAPONS = { [19] = true, [20] = true }                                            -- wands, fishing poles
+
 D.MANA_CLASSES = { MAGE = true, PRIEST = true, WARLOCK = true, DRUID = true, SHAMAN = true, PALADIN = true, HUNTER = true }
 
 ---------------------------------------------------------------------------

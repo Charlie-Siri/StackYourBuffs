@@ -249,7 +249,7 @@ function Rebuild()
     Header("Party: your group buffs")
     Check("Cast group buffs on the members who need them", function() return s.partyBuffs ~= false end,
         function(v) s.partyBuffs = v; R.Refresh("partyBuffs") end, 0,
-        "In a group: Thorns goes to the tank; Arcane Intellect and Divine Spirit to mana users; Mark of the Wild and Fortitude to everyone. You only get a reminder for yourself if you need the buff too.")
+        "In a group: Thorns goes to every tank; Arcane Intellect and Divine Spirit to mana users; Mark of the Wild and Fortitude to everyone. You only get a reminder for yourself if you need the buff too.")
     Note(ns.Roles.Describe() .. ".", 6)
 
     Header("Party: ask for buffs")

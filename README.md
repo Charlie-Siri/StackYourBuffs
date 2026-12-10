@@ -45,17 +45,18 @@ In a group, buffs other people can use go to the people they help, and you only 
 
 | Buff | For |
 | --- | --- |
-| Thorns | the tank (solo: you) |
+| Thorns | every tank (solo: you) |
 | Arcane Intellect, Divine Spirit | mana users (mage, priest, warlock, druid, shaman, paladin, hunter) |
 | Mark of the Wild, Power Word: Fortitude, Shadow Protection | everyone |
 
-Each buff gets one icon. It shows the name of the next person who needs it (most urgent first; the tank first among equals, then you) and, when several do, how many. Left-click casts it on that person. The icon then moves on to the next one, and the tooltip lists who else is waiting. Members who are out of range, dead or offline are skipped. Party members' buffs are read the same way as yours (out of combat, and not where the game hides auras).
+Each buff gets one icon. It shows the name of the next person who needs it (most urgent first; tanks first among equals, then you) and, when several do, how many. Left-click casts it on that person. The icon then moves on to the next one, and the tooltip lists who else is waiting. Members who are out of range, dead or offline are skipped. Party members' buffs are read the same way as yours (out of combat, and not where the game hides auras).
 
-Roles are worked out automatically; there is nothing to set. While you're grouped the addon keeps gathering evidence and picks the strongest:
+Roles are worked out automatically; there is nothing to set. While you're grouped the addon keeps gathering evidence and picks the strongest. The member with the highest tank score is the tank; anyone else scoring 70 or more is a tank too, so in a raid with two or three tanks each of them gets Thorns (one icon, the main tank first, then the next):
 
 | Evidence | How it's gathered | Tank | Healer |
 | --- | --- | --- | --- |
 | The game's assigned role | role check / group finder | 90 | 90 |
+| Raid Main Tank mark | set in the raid window | 90 | |
 | Talents (or spec, on clients that have specs) | inspects each member out of combat when in range, every 2 s until everyone is known; cached per character for 12 h, again after a level-up | Protection 80; Feral + Bear Form or aggro 78; Feral alone 50 | Holy, Discipline, Restoration 80 |
 | Tank form right now | Bear Form, Dire Bear Form, Righteous Fury, Defensive Stance on them | 75 | |
 | Fights | seconds they held aggro or enemies were attacking them; heals they cast (fading after each fight) | 70 | 70 (3+ heals) |
@@ -119,3 +120,5 @@ Tested only under a mocked API (luajit). Still to check in game:
 2026-11-20: group buffs on the members who need them (Thorns on the tank, Intellect/Spirit on mana users, Mark/Fortitude on everyone) with tank detection. Tested in the addon sandbox (use case `StackYourBuffs/party-buffs`, plus mage, shield, attacked-by-enemies, healer-by-heals, feral-in-bear and inspect-retry cases); not yet in game. To check in game: `/syb roles` in a group (does inspecting talents work on Forever?), party members' buffs readable out of combat, and the click landing on the named member.
 
 2026-11-29: hold Alt (or Ctrl/Shift, `/syb dragkey`) and drag any icon to move the rows, without unlocking. The position is now saved as the row's top center, so the row keeps growing from its middle. Tested in the addon sandbox (new use case `StackYourBuffs/alt-drag`; `buff-reminders`, `move-the-bar` and `party-buffs` still pass). To check in game: Alt+drag moves the rows, a short Alt+click on an icon does nothing (it relies on the game ignoring an unknown secure action type, `alt-type1 = "sybmove"`; if it shows a Lua error, tell me), and the row stays where you left it after `/reload`.
+
+2026-12-10 (0.2.1): Thorns for every tank, not just one. Before, only the top-scoring member counted as the tank, so in a raid with two or three tanks only one of them got the Thorns reminder. Now anyone else with a strong tank sign (assigned role, raid Main Tank mark, tank talents, a tank form or stance, or holding enemies in fights) is a tank too; the icon goes to them one after the other, and its tooltip lists every tank and why. Tested in the addon sandbox (new use case `StackYourBuffs/two-tanks`, a Protection warrior and a Protection paladin in one group; the other use cases still pass). The sandbox has no raids, so to check in game: in a raid with several tanks, `/syb roles` lists each of them as a tank.

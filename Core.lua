@@ -32,7 +32,7 @@ local DB_DEFAULTS = {
         foodAtMaxLevel = false,  -- Well Fed reminders at the level cap (no XP bonus there)
         noFoodWarning = false,   -- show the food icon even when you have no Well Fed food in your bags
         -- party
-        partyBuffs = true,       -- group buffs go to who needs them: Thorns on the tank, Intellect/Spirit on mana users
+        partyBuffs = true,       -- group buffs go to who needs them: Thorns on every tank, Intellect/Spirit on mana users
         askMode = "whisper",     -- whisper | party | off
         askCooldown = 60,        -- seconds between two requests for the same buff
         askWhisper = "Hi! Could I get %s please? :)",
@@ -295,7 +295,7 @@ local HELP = {
     "/syb sound | bigtext | chat - toggle alerts",
     "/syb bedroll <minutes> - bedroll early warning (final warning stays at 3 min)",
     "/syb ask whisper|party|off - how buff requests are sent",
-    "/syb party on|off - group buffs on the members who need them (Thorns on the tank, Intellect on mana users)",
+    "/syb party on|off - group buffs on the members who need them (Thorns on every tank, Intellect on mana users)",
     "/syb roles - who the addon thinks tanks, heals and deals damage, and why (worked out automatically)",
     "/syb auras - list your current buffs (names, ids, time left)",
     "/syb diag - check what this client supports",

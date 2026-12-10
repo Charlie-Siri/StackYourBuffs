@@ -8,8 +8,9 @@
 --   * fights    who the enemies attack and who holds aggro (seconds, fading after each fight); heals cast on others
 --   * now       Bear Form / Dire Bear Form / Righteous Fury / Defensive Stance on them; the game's assigned role
 --   * group     last resort: the only warrior, the only class that can heal
--- Scores (highest wins): assigned role 90, talents 80, feral talents + bear form or aggro 78, tank form now 75,
+-- Scores (highest wins): assigned role or raid Main Tank mark 90, talents 80, feral talents + bear form or aggro 78, tank form now 75,
 -- tanked in fights 70, healed others 70, feral talents alone 50, shield 40, only warrior 30, only healer class 25.
+-- The top scorer tanks; anyone else scoring 70 or more tanks too (raids often have two or more tanks).
 local addonName, ns = ...
 local log = ns.Logger("Roles")
 local D = ns.Data
@@ -269,6 +270,7 @@ local function Scores(unit)
     local function Heal(score, why) if score > s.healer then s.healer, s.healerWhy = score, why end end
     local assigned = UnitGroupRolesAssigned and ns.Read(UnitGroupRolesAssigned, unit)
     if assigned == "TANK" then Tank(90, "the group's assigned role") end
+    if GetPartyAssignment and ns.Read(GetPartyAssignment, "MAINTANK", unit) then Tank(90, "marked Main Tank in the raid") end
     if assigned == "HEALER" then Heal(90, "the group's assigned role") end
     local role, why, cached = TalentRole(unit)
     local form = HasTankAura(unit)
@@ -288,7 +290,12 @@ local function Scores(unit)
 end
 Roles.Scores = Scores
 
--- Everyone's role: { [unit] = { role, why } } plus the tank unit.
+-- A second (third...) tank needs a strong sign of its own: assigned role, tank talents, a tank form or stance, or
+-- enemies on them in fights. The best-scoring member is the tank on weaker signs too (a shield, the only warrior).
+local EXTRA_TANK = 70
+
+-- Everyone's role: { [unit] = { role, why } }, the main tank unit, and every tank (main tank first). Raids often
+-- have more than one tank: each of them gets Thorns.
 function Roles.Assign()
     local members = Roles.Members()
     local out, bestTank, bestScore = {}, nil, 0
@@ -301,26 +308,47 @@ function Roles.Assign()
     if not bestTank and #members > 1 then
         local warriors = {}
         for _, u in ipairs(members) do if ClassOf(u) == "WARRIOR" then warriors[#warriors + 1] = u end end
-        if #warriors == 1 then bestTank, bestScore = warriors[1], 30; scores[warriors[1]].tankWhy = "the only warrior in the group" end
+        if #warriors == 1 then
+            bestTank, bestScore = warriors[1], 30
+            scores[warriors[1]].tank, scores[warriors[1]].tankWhy = 30, "the only warrior in the group"
+        end
     end
+    local tanks, isTank = {}, {}
+    if bestTank then tanks[1], isTank[bestTank] = bestTank, true end
+    for _, u in ipairs(members) do
+        if not isTank[u] and scores[u].tank >= EXTRA_TANK then tanks[#tanks + 1], isTank[u] = u, true end
+    end
+    table.sort(tanks, function(a, b)
+        if a == bestTank or b == bestTank then return a == bestTank end
+        if scores[a].tank ~= scores[b].tank then return scores[a].tank > scores[b].tank end
+        return tostring(Name(a)) < tostring(Name(b))
+    end)
     local healCapable = {}
-    for _, u in ipairs(members) do if HEAL_CLASSES[ClassOf(u) or ""] and u ~= bestTank then healCapable[#healCapable + 1] = u end end
+    for _, u in ipairs(members) do if HEAL_CLASSES[ClassOf(u) or ""] and not isTank[u] then healCapable[#healCapable + 1] = u end end
     for _, u in ipairs(members) do
         local s = scores[u]
-        if u == bestTank then out[u] = { role = "TANK", why = s.tankWhy, score = bestScore }
+        if isTank[u] then out[u] = { role = "TANK", why = s.tankWhy, score = s.tank }
         elseif s.healer >= 50 then out[u] = { role = "HEALER", why = s.healerWhy, score = s.healer }
         elseif #healCapable == 1 and healCapable[1] == u and #members > 2 then out[u] = { role = "HEALER", why = "the only class here that can heal", score = 25 }
         else out[u] = { role = "DAMAGER", why = nil, score = 0 } end
     end
-    if #members == 1 then out.player = { role = "TANK", why = "solo", score = 100 }; bestTank = "player" end
-    return out, bestTank
+    if #members == 1 then out.player = { role = "TANK", why = "solo", score = 100 }; bestTank = "player"; tanks = { "player" } end
+    return out, bestTank, tanks
 end
 
--- The group's tank: unit, name, reason. nil when there is no signal at all yet. Solo: you.
+-- The group's main tank: unit, name, reason. nil when there is no signal at all yet. Solo: you.
 function Roles.Tank()
     local roles, tank = Roles.Assign()
     if not tank then return nil end
     return tank, Name(tank), roles[tank] and roles[tank].why, roles[tank] and roles[tank].score
+end
+
+-- Every tank: { { unit, name, why }, ... }, main tank first. Empty when there is no signal yet.
+function Roles.Tanks()
+    local roles, _, tanks = Roles.Assign()
+    local out = {}
+    for _, u in ipairs(tanks) do out[#out + 1] = { unit = u, name = Name(u), why = roles[u] and roles[u].why } end
+    return out
 end
 
 function Roles.IsHealer(unit)
@@ -336,13 +364,16 @@ local function UsesMana(unit)
 end
 Roles.UsesMana = UsesMana
 
--- Does `unit` want a buff with this target rule? ("tank" | "mana" | "all")
-function Roles.Wants(rule, unit, tank)
+-- Does `unit` want a buff with this target rule? ("tank" | "mana" | "all"). `tanks` is Roles.Tanks(), when the
+-- caller already has it.
+function Roles.Wants(rule, unit, tanks)
     if rule == "all" then return true end
     if rule == "mana" then return UsesMana(unit) end
     if rule == "tank" then
-        if tank == nil then tank = Roles.Tank() end
-        return tank ~= nil and tank ~= false and ns.Yes(UnitIsUnit, unit, tank)
+        for _, t in ipairs(tanks or Roles.Tanks()) do
+            if t.unit == unit or ns.Yes(UnitIsUnit, unit, t.unit) then return true end
+        end
+        return false
     end
     return unit == "player"
 end

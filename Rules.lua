@@ -542,7 +542,7 @@ local function EvaluateAsks(ctx, readable)
 end
 
 ---------------------------------------------------------------------------
--- Group buffs: one reminder per buff, for everyone in the group it is for (Thorns: the tank; Arcane Intellect,
+-- Group buffs: one reminder per buff, for everyone in the group it is for (Thorns: every tank; Arcane Intellect,
 -- Divine Spirit: mana users; Mark of the Wild, Fortitude: everyone). You are in the list only if you want it too.
 ---------------------------------------------------------------------------
 local function UnitName_(unit)
@@ -562,8 +562,10 @@ local function EvalGroup(entry, ctx)
     local cast = R.Preferred(entry)
     local roles = ns.Roles
     local assigned = roles.Assign()
-    local tank = entry.targets == "tank" and (roles.Tank() or false) or nil
-    local selfWants = roles.Wants(entry.targets, "player", tank)
+    local tanks = entry.targets == "tank" and roles.Tanks() or nil
+    local isTank = {}
+    for _, t in ipairs(tanks or {}) do isTank[t.unit] = true end
+    local selfWants = roles.Wants(entry.targets, "player", tanks)
     local needs, selfPresent = {}, nil
     if selfWants then
         local rec, present = Eval.spell(entry, ctx)
@@ -572,7 +574,7 @@ local function EvalGroup(entry, ctx)
     end
     if not cast then return needs[1], selfPresent end
     for _, unit in ipairs(roles.Members()) do
-        if unit ~= "player" and roles.Wants(entry.targets, unit, tank) and CanBuff(unit) then
+        if unit ~= "player" and roles.Wants(entry.targets, unit, tanks) and CanBuff(unit) then
             local aura, readable = ns.Auras.FindEntryOn(entry, unit)
             if readable then
                 local state, remaining, duration
@@ -591,12 +593,13 @@ local function EvalGroup(entry, ctx)
         end
     end
     if #needs == 0 then return nil, selfPresent end
-    -- most urgent first; the tank first among equals, then you
+    -- most urgent first; tanks first among equals (the main tank first), then you
     table.sort(needs, function(a, b)
         local sa, sb = SEVERITY[a.state] or 0, SEVERITY[b.state] or 0
         if sa ~= sb then return sa > sb end
-        local ta, tb = tank and a.unit == tank or false, tank and b.unit == tank or false
+        local ta, tb = isTank[a.unit] or false, isTank[b.unit] or false
         if ta ~= tb then return ta end
+        if ta and tanks[1] and (a.unit == tanks[1].unit) ~= (b.unit == tanks[1].unit) then return a.unit == tanks[1].unit end
         local ha = assigned[a.unit] and assigned[a.unit].role == "HEALER" or false
         local hb = assigned[b.unit] and assigned[b.unit].role == "HEALER" or false
         if entry.targets == "mana" and ha ~= hb then return ha end   -- mana buffs: healers first
@@ -606,12 +609,7 @@ local function EvalGroup(entry, ctx)
     local first = needs[1]
     first.targets = needs
     first.count = #needs
-    first.tank = tank
-    if entry.targets == "tank" and tank then
-        local _, tname, why = roles.Tank()
-        first.tankWhy = why
-        first.tankName = tname
-    end
+    if entry.targets == "tank" and tanks and #tanks > 0 then first.tanks = tanks end
     return first, selfPresent
 end
 R.EvalGroup = EvalGroup

@@ -146,8 +146,10 @@ local function ShowTooltip(button)
     local text, r, g, b = StateLine(rec, now)
     if rec.unit and rec.unit ~= "player" and rec.who then text = ("%s: %s"):format(rec.who, text) end
     GameTooltip:AddLine(text, r, g, b, true)
-    if rec.tankName and rec.tankWhy then
-        GameTooltip:AddLine(("For the tank: %s (%s)."):format(rec.tankName, rec.tankWhy), 0.7, 0.85, 1, true)
+    if rec.tanks then
+        local list = {}
+        for _, t in ipairs(rec.tanks) do list[#list + 1] = t.why and ("%s (%s)"):format(tostring(t.name), t.why) or tostring(t.name) end
+        GameTooltip:AddLine(("For the tank%s: %s."):format(#list > 1 and "s" or "", table.concat(list, "; ")), 0.7, 0.85, 1, true)
     elseif rec.entry.targets == "mana" and rec.targets then
         GameTooltip:AddLine("For mana users in your group (healers first).", 0.7, 0.85, 1, true)
     end

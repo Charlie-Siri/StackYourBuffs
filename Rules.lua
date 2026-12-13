@@ -108,6 +108,51 @@ local function Context()
     return ctx
 end
 
+-- Your role for the flask and the healer oil: "HEALER", "CASTER", "TANK" or "PHYSICAL", and why. Forever's specs
+-- don't tell (every druid reads as plain "Druid"), and a druid may tank dungeons and heal raids, so the gear you
+-- wear right now decides first: in Classic +healing gear adds only to healing, +spell damage gear to both, so
+-- healing well above spell damage is healing gear. Then the group roles (heals cast, assigned role, tanking).
+local lastRole
+local function SpellBonuses()
+    local heal = GetSpellBonusHealing and ns.Num(ns.Read(GetSpellBonusHealing)) or 0
+    local dmg = 0
+    if GetSpellBonusDamage then
+        for school = 2, 7 do dmg = math.max(dmg, ns.Num(ns.Read(GetSpellBonusDamage, school)) or 0) end
+    end
+    return heal, dmg
+end
+local function OwnRole(ctx)
+    if ctx.role then return ctx.role, ctx.roleWhy end
+    local heal, dmg = SpellBonuses()
+    local role, why
+    if heal >= 150 and heal >= dmg * 1.5 then
+        role, why = "HEALER", ("healing gear: +%d healing, +%d spell damage"):format(heal, dmg)
+    elseif ns.Roles.IsHealer("player") then
+        role, why = "HEALER", "healing in this group"
+    else
+        for _, t in ipairs(ns.Yes(IsInGroup) and ns.Roles.Tanks() or {}) do
+            if t.unit == "player" or ns.Yes(UnitIsUnit, t.unit, "player") then role, why = "TANK", "tanking in this group" end
+        end
+        if not role and (dmg >= 150 or ctx.class == "MAGE" or ctx.class == "WARLOCK") then
+            role, why = "CASTER", ("+%d spell damage"):format(dmg)
+        end
+        if not role then role, why = "PHYSICAL", ("+%d healing, +%d spell damage"):format(heal, dmg) end
+    end
+    ctx.role, ctx.roleWhy = role, why
+    if role ~= lastRole then
+        lastRole = role
+        log.info("Your role for flasks and oils: %s (%s)", role, why)
+    end
+    return role, why
+end
+R.OwnRole = function() return OwnRole(Context()) end
+
+local function ItemIcon(item)
+    local get = (C_Item and C_Item.GetItemIconByID) or GetItemIcon
+    local ok, icon = pcall(get, item)
+    return ok and ns.Value(icon) or nil
+end
+
 -- Warning windows (seconds) for a buff of `duration`.
 local function Windows(kind, duration)
     local s = ns.db.settings
@@ -185,7 +230,7 @@ local function WeaponItems(slot, ctx)
     local stones = {}
     if not sub or not D.BLUNT_WEAPONS[sub] then for _, n in ipairs(W.sharp) do stones[#stones + 1] = n end end
     if not sub or not D.SHARP_WEAPONS[sub] then for _, n in ipairs(W.blunt) do stones[#stones + 1] = n end end
-    local healer = ns.Roles and ns.Roles.IsHealer and ns.Roles.IsHealer("player")
+    local healer = OwnRole(ctx) == "HEALER"
     local caster = D.CASTER_CLASSES[ctx.class] or healer
     local oils = healer and W.healOils or W.spellOils
     local out = {}
@@ -203,9 +248,11 @@ function Eval.poison(entry, ctx)
     local items = entry.weaponItem and WeaponItems(entry.slot, ctx) or entry.items
     if #items == 0 then return nil, nil end  -- a wand or a fishing pole: nothing to put on it
     local item, itemName, count = ns.Bags.FindByName(items)
-    local icon = item and ((C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(item)) or
-        (GetItemIcon and GetItemIcon(item))) or 136242
+    local icon = item and ItemIcon(item) or 136242
     local use = item and { item = item, name = itemName, count = count, slot = entry.slot }
+    -- healers: Mana Oil gives mana back. When the best you have is another oil (or none), say what to bring.
+    local betterOil = entry.weaponItem and OwnRole(ctx) == "HEALER"
+        and not (itemName and itemName:find("Mana Oil", 1, true)) and D.HEALER_OIL or nil
     if w.has then
         local remaining = w.expires - ctx.now
         local lead, final = Windows("spell", w.duration)
@@ -213,10 +260,48 @@ function Eval.poison(entry, ctx)
         if not state and w.charges > 0 and w.charges <= 5 then state = "final" end
         if not state then return nil, true end
         return { state = state, remaining = remaining, duration = w.duration, icon = icon, buffName = entry.label,
-            use = use, charges = w.charges }, true
+            use = use, charges = w.charges, betterOil = betterOil }, true
     end
-    if not use then return nil, false end   -- nothing in the bags to fix it with
-    return { state = "missing", icon = icon, buffName = entry.label, use = use }, false
+    if not use then
+        -- nothing in the bags to fix it with: quiet, except a healer in a raid (nothing to click, it says what to bring)
+        if betterOil and ctx.instance == "raid" then
+            return { state = "missing", icon = ItemIcon(betterOil.item) or icon, buffName = entry.label,
+                betterOil = betterOil }, false
+        end
+        return nil, false
+    end
+    return { state = "missing", icon = icon, buffName = entry.label, use = use, betterOil = betterOil }, false
+end
+
+-- The flask for your raid role: the best one in your bags (and how many), and the one you should drink.
+local function FlaskPick(ctx)
+    local list = D.FLASK_FOR[OwnRole(ctx)] or D.FLASK_FOR.PHYSICAL
+    local want = D.FLASKS[list[1]]
+    for _, k in ipairs(list) do
+        local f = D.FLASKS[k]
+        local n = ns.Bags.Count(f.item)
+        if n > 0 then return f, n, want end
+    end
+    return nil, 0, want
+end
+
+-- Any flask on you, inside raid instances only. Missing: DRINK (the best one in your bags) or NO FLASK (none).
+function Eval.flask(entry, ctx)
+    if ctx.instance ~= "raid" then return nil, nil end
+    local f, count, want = FlaskPick(ctx)
+    local use = f and { item = f.item, name = ns.Bags.names[f.item] or f.name, count = count, what = f.what }
+    local icon = ItemIcon((f or want).item) or 134821
+    local aura = ns.Auras.FindEntry(entry)
+    if aura then
+        if aura.expires <= 0 then return nil, true end
+        local remaining = aura.expires - ctx.now
+        local lead, final = Windows("spell", aura.duration)
+        local state = Stage(remaining, lead, final)
+        if not state then return nil, true end
+        return { state = state, remaining = remaining, duration = aura.duration, icon = aura.icon or icon,
+            buffName = aura.name, use = use, want = want, role = ctx.role }, true
+    end
+    return { state = "missing", icon = icon, buffName = entry.label, use = use, want = want, role = ctx.role }, false
 end
 
 function Eval.food(entry, ctx)
@@ -326,6 +411,7 @@ local function Fix(entry, rec)
     end
     if rec.use and entry.kind == "bedroll" then return "click the icon to unroll the bag and lie on it for a minute" end
     if rec.use and entry.kind == "itembuff" then return ("click the icon to use the %s"):format(entry.label) end
+    if rec.use and entry.kind == "flask" then return ("click the icon to drink %s"):format(rec.use.name) end
     if rec.use then return ("click the icon to apply %s"):format(rec.use.name) end
     return nil
 end
@@ -662,6 +748,7 @@ local function Sort(a, b)
 end
 
 local lastSummary = ""
+local oilTipShown = false   -- the healer oil tip: once per session
 function R.Evaluate(reason)
     if not ns.db or not D.byKey then return end
     local ctx = Context()
@@ -745,6 +832,15 @@ function R.Evaluate(reason)
                 suppressed = ctx.dead or ctx.taxi or ctx.pvp or Suppressed(entry, rec, ctx)
             end
             Transitions(entry, key, rec, isPresent, ctx, readable, suppressed)
+            if rec and rec.betterOil and not suppressed and not oilTipShown then
+                oilTipShown = true
+                local o = rec.betterOil
+                if rec.use then
+                    ns.Print("Healer tip: %s (%s) does more for your mana than %s.", o.name, o.what, rec.use.name)
+                else
+                    ns.Print("Healer tip: no weapon oil in your bags. Bring %s (%s) to raids.", o.name, o.what)
+                end
+            end
             if rec then
                 if isPresent and R.hidden[key] then R.hidden[key] = nil end
                 local snoozed = R.snoozed[key] and R.snoozed[key] > ctx.now
@@ -793,6 +889,55 @@ end
 function R.Refresh(reason) ns.Debounce("evaluate", 0.1, function() R.Evaluate(reason) end) end
 
 ---------------------------------------------------------------------------
+-- Before the pull (raids): a ready check or a pull timer (DBM's and BigWigs' are the game's countdown) with no
+-- flask or no weapon oil on you gets one loud warning: center text, sound and a chat line. Snoozed or hidden
+-- reminders still warn here (it's the last chance); unchecking them in the options turns this off too.
+---------------------------------------------------------------------------
+local lastPullWarning = 0
+local function PullCheck(why)
+    local ctx = Context()
+    if ctx.instance ~= "raid" or ctx.combat or ctx.dead then return end
+    local A = ns.Auras
+    A.Read("pullCheck")
+    A.ReadWeapons()
+    if not A.readable then
+        log.info("Pull check (%s): buffs can't be read right now (%s), no warning", why, tostring(A.why))
+        return
+    end
+    local missing, fixes = {}, {}
+    local flask = D.byKey.FLASK
+    if flask and R.Enabled(flask.key, flask.default) then
+        local rec = Eval.flask(flask, ctx)
+        if rec and rec.state == "missing" then
+            missing[#missing + 1] = "no flask"
+            fixes[#fixes + 1] = rec.use and ("click the flask icon to drink %s"):format(rec.use.name)
+                or ("%s drink %s (%s)"):format(D.ROLE_TEXT[ctx.role] or "You", rec.want.name, rec.want.what)
+        end
+    end
+    for _, key in ipairs({ "WEAPON_MH", "WEAPON_OH" }) do
+        local e = D.byKey[key]
+        if e and EntryApplies(e, ctx.class) and R.Enabled(e.key, e.default) then
+            local rec = Eval.poison(e, ctx)
+            if rec and rec.state == "missing" and missing[#missing] ~= "no weapon oil" then
+                missing[#missing + 1] = "no weapon oil"
+                fixes[#fixes + 1] = rec.use and ("click the oil icon to apply %s"):format(rec.use.name)
+                    or ("bring %s (%s)"):format(rec.betterOil.name, rec.betterOil.what)
+            end
+        end
+    end
+    log.info("Pull check (%s, %s): %s", why, tostring(ctx.role), #missing > 0 and table.concat(missing, ", ") or "all set")
+    if #missing == 0 or ctx.now - lastPullWarning < 20 then return end   -- ready check + pull timer: one warning
+    lastPullWarning = ctx.now
+    local text = ("|cffff5555%s: %s.|r %s."):format(why == "ready" and "Ready check" or "Pull timer",
+        table.concat(missing, ", "), (table.concat(fixes, "; "):gsub("^%l", string.upper)))
+    Announce("final", text, true, 1, 0.3, 0.3)
+    R.Refresh("pullCheck")
+end
+R.PullCheck = PullCheck
+ns.On("READY_CHECK", function() PullCheck("ready") end)
+ns.On("START_PLAYER_COUNTDOWN", function() PullCheck("pull") end)
+
+---------------------------------------------------------------------------
 -- Snooze / hide
 ---------------------------------------------------------------------------
 function R.Snooze(key, seconds, label)
@@ -823,6 +968,7 @@ ns.Listen("STATUS", function()
     local ctx = Context()
     ns.Print("Status (%s, level %d%s%s%s):", ctx.class, ctx.level, ctx.resting and ", resting" or "",
         ctx.mounted and ", mounted" or "", ns.Auras.readable and "" or (", buffs unreadable: " .. ns.Auras.why))
+    print(("  Your role for flask and oil: %s (%s)."):format(OwnRole(ctx)))
     if ns.Yes(IsInGroup) then
         print(("  Group buffs on who needs them: %s. %s."):format(ns.db.settings.partyBuffs ~= false and "on" or "off", ns.Roles.Describe()))
     end
@@ -845,7 +991,7 @@ ns.Listen("STATUS", function()
                 elseif isPresent then
                     line = "active, fine"
                 elseif isPresent == nil then
-                    line = "not applicable (spell not known / no weapon / level cap)"
+                    line = "not applicable (spell not known / no weapon / level cap / not in a raid)"
                 else
                     line = "missing, nothing to fix it with"
                 end

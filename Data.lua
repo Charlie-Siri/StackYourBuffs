@@ -30,6 +30,8 @@ D.EATING = { name = "Food", ids = { 433, 434, 435, 1127, 1129, 1131, 2639, 5004,
 --   bedroll Cozy Sleeping Bag's Well-Rested
 --   itembuff a buff you get by using an item you keep in your bags (item = its id; the buff goes in `also`).
 --            Only reminded while the item is in your bags, and never in inns and cities.
+--   flask   any flask (auras in `also`), only inside raid instances; the icon drinks the best one in your bags
+--            for your raid role, or says which one to bring
 -- permanent: no duration (stays until cancelled). short: lasts under 10 min. ownOnly: must be your own cast.
 -- travel: options that satisfy the reminder but are never cast by it (Aspect of the Cheetah / Pack).
 -- targets: who the buff is for in a group: "all", "mana" (mana users), "tank". Solo (or with party buffs off) it is
@@ -45,8 +47,19 @@ D.ENTRIES = {
       item = 281371, icon = 893777, verb = "USE",
       action = "use the Elemental Attractor: Magical Awareness for 2 h, so Motes of Unstable Magic drop from casters and bosses",
       also = { { name = "Magical Awareness", ids = { 1297774 } } } },
+    -- Flask: only inside raid instances. Flasks last 2 h and stay on through death; any of them counts. Which one
+    -- to drink: D.FLASK_FOR by your raid role (Rules' OwnRole). Aura ids: Distilled Wisdom 17627 and Flask of the
+    -- Titans 17626 as seen in Forever's Warcraft Logs, the other two the Classic ones (names match too).
+    { key = "FLASK", kind = "flask", label = "Flask (in raids)", default = true, order = 4,
+      also = {
+          { name = "Distilled Wisdom", ids = { 17627 } },
+          { name = "Supreme Power", ids = { 17628 } },
+          { name = "Flask of the Titans", ids = { 17626 } },
+          { name = "Chromatic Resistance", ids = { 17629 } },
+      } },
     -- Weapon oils and stones: reminded only while one is in your bags (and usable on that weapon), never in inns and
-    -- cities (they last 30 min: put them on when you head out). Which one: see Rules' WeaponItems.
+    -- cities (they last 30 min: put them on when you head out). Which one: see Rules' WeaponItems. A healer in a
+    -- raid with no oil at all still gets a (non-clickable) reminder to bring Lesser Mana Oil.
     { key = "WEAPON_MH", kind = "poison", label = "Weapon oil or stone (main hand)", default = true, slot = 16, order = 90,
       notClass = { ROGUE = true, SHAMAN = true }, weaponItem = true },
     { key = "WEAPON_OH", kind = "poison", label = "Weapon oil or stone (off hand)", default = true, slot = 17, order = 91,
@@ -192,6 +205,26 @@ D.WEAPON_ITEMS = {
     sharp = { "Sharpening Stone" },                           -- edged weapons
     blunt = { "Weightstone" },                                -- blunt weapons
 }
+-- Healers want mana back: Mana Oil (+8 mana every 5 s for Lesser) beats Wizard Oil. In Forever's Hyjal logs 47 of
+-- 59 Resto druid kills had Lesser Mana Oil on. Suggested when your bags only hold another oil, or none (raids).
+D.HEALER_OIL = { item = 20747, name = "Lesser Mana Oil", what = "+8 mana every 5 s" }
+
+-- Flasks (item ids from the client) and which one each raid role drinks, best first. Chromatic Resistance is for
+-- particular bosses: it counts as a flask when it's on you, but is never suggested.
+D.FLASKS = {
+    WISDOM = { item = 13511, name = "Flask of Distilled Wisdom", what = "+2,000 max mana" },
+    POWER = { item = 13512, name = "Flask of Supreme Power", what = "+150 spell damage" },
+    TITANS = { item = 13510, name = "Flask of the Titans", what = "+1,200 max health" },
+    CHROMATIC = { item = 13513, name = "Flask of Chromatic Resistance", what = "+25 to all resistances" },
+}
+D.FLASK_FOR = {
+    HEALER = { "WISDOM", "TITANS" },
+    CASTER = { "POWER", "WISDOM", "TITANS" },
+    TANK = { "TITANS" },
+    PHYSICAL = { "TITANS" },
+}
+D.ROLE_TEXT = { HEALER = "Healers", CASTER = "Casters", TANK = "Tanks", PHYSICAL = "Melee and hunters" }
+
 D.CASTER_CLASSES = { MAGE = true, PRIEST = true, WARLOCK = true, DRUID = true }
 -- Weapon subclass (GetItemInfoInstant) -> which stone fits. Others (fist weapons...) try both.
 D.SHARP_WEAPONS = { [0] = true, [1] = true, [6] = true, [7] = true, [8] = true, [15] = true }   -- axes, polearms, swords, daggers

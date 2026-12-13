@@ -113,6 +113,9 @@ local function ActionText(rec)
             return "unroll the Cozy Sleeping Bag (15 s), then lie on it: +1 stack per minute, 3/3 in 3 min"
         elseif e.kind == "itembuff" then
             return e.action or ("use the %s"):format(e.label)
+        elseif e.kind == "flask" then
+            return ("drink %s (x%d): %s for 2 h, kept through death"):format(rec.use.name, rec.use.count or 1,
+                rec.use.what or "")
         else
             return ("apply %s (x%d) to your %s"):format(rec.use.name, rec.use.count or 1,
                 rec.use.slot == 17 and "off hand" or "main hand")
@@ -128,6 +131,8 @@ local function StateLine(rec, now)
     elseif rec.state == "missing" then
         if rec.lostAt then return "Fell off.", 1, 0.3, 0.3 end
         if rec.entry.kind == "food" and not rec.use then return "Not Well Fed, and no Well Fed food in your bags.", 1, 0.3, 0.3 end
+        if rec.entry.kind == "flask" and not rec.use then return "No flask on you, and none in your bags.", 1, 0.3, 0.3 end
+        if rec.entry.kind == "poison" and not rec.use then return "No oil on your weapon, and none in your bags.", 1, 0.3, 0.3 end
         return "Missing.", 1, 0.3, 0.3
     elseif remaining then
         local stacks = rec.stacks and (" (%d/3)"):format(rec.stacks) or ""
@@ -167,6 +172,16 @@ local function ShowTooltip(button)
     end
     if rec.entry.kind == "food" and rec.use and rec.use.xp then
         GameTooltip:AddLine("Nutritious food: +5% XP from kills while Well Fed.", 0.5, 1, 0.5, true)
+    end
+    -- what to bring: the flask for your raid role, Mana Oil for healers
+    if rec.entry.kind == "flask" and rec.want and not (rec.use and rec.use.item == rec.want.item) then
+        GameTooltip:AddLine(("%s drink %s (%s)."):format(ns.Data.ROLE_TEXT[rec.role] or "You", rec.want.name,
+            rec.want.what), 0.5, 1, 0.5, true)
+    end
+    if rec.betterOil then
+        local o = rec.betterOil
+        GameTooltip:AddLine(rec.use and ("Healing? %s (%s) does more for your mana than %s."):format(o.name, o.what, rec.use.name)
+            or ("Healers: bring %s (%s)."):format(o.name, o.what), 0.5, 1, 0.5, true)
     end
     local action = ActionText(rec)
     if action then
@@ -326,6 +341,8 @@ local function Paint(b, rec, now)
     if rec.state == "missing" then
         local e = rec.entry
         text = rec.lostAt and "GONE" or (e.kind == "food" and (rec.use and "EAT" or "NO FOOD"))
+            or (e.kind == "flask" and (rec.use and "DRINK" or "NO FLASK"))
+            or (e.kind == "poison" and not rec.use and "NO OIL")
             or (e.kind == "bedroll" and "UNROLL") or (e.verb and rec.use and e.verb) or (rec.cast and "CAST") or (rec.use and "APPLY") or "MISSING"
     elseif remaining then
         text = ns.Short(remaining)

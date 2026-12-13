@@ -204,6 +204,8 @@ function Rebuild()
             elseif entry.kind == "itembuff" then
                 tip = ("While the %s is in your bags: a USE icon when its buff (%s) is missing, and the usual warnings before it runs out. Not in inns and cities."):format(
                     entry.label, entry.also and entry.also[1] and (entry.also[1].localName or entry.also[1].name) or "?")
+            elseif entry.kind == "flask" then
+                tip = "Inside raids only: a DRINK icon when no flask is on you (the best one in your bags for your role: Distilled Wisdom for healers, Supreme Power for casters, Titans for the rest), NO FLASK when you have none, and warnings before it runs out. A ready check or pull timer with no flask or no weapon oil on you gets a loud warning."
             end
             Check(label, function() return R.Enabled(entry.key, entry.default) end,
                 function(v) c.families[entry.key] = v end, 0, tip)

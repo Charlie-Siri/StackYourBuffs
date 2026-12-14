@@ -304,6 +304,50 @@ function Eval.flask(entry, ctx)
     return { state = "missing", icon = icon, buffName = entry.label, use = use, want = want, role = ctx.role }, false
 end
 
+-- Is this trinket one with no stats? Your own /syb trinket marks first (true or false), then D.NO_STAT_TRINKETS.
+local function NoStatTrinket(id)
+    local mark = ns.db.settings.trinkets[id]
+    if mark ~= nil then return mark, D.NO_STAT_TRINKETS[id] end
+    return D.NO_STAT_TRINKETS[id] ~= nil, D.NO_STAT_TRINKETS[id]
+end
+R.NoStatTrinket = NoStatTrinket
+
+-- The trinket's name: the item cache, else the equipped item's link (it carries the name even before the cache has
+-- the item), else D.NO_STAT_TRINKETS.
+local function TrinketName(id, known, slot)
+    local get = (C_Item and C_Item.GetItemNameByID) or GetItemInfo
+    local name = ns.Read(get, id)
+    if not name and slot then
+        local link = ns.Read(GetInventoryItemLink, "player", slot)
+        name = type(link) == "string" and link:match("%[(.-)%]") or nil
+    end
+    return name or (known and known.name) or ("item " .. id)
+end
+R.TrinketName = TrinketName
+
+-- A trinket with no stats in either trinket slot, inside raid instances only: SWAP (nothing to click: the trinket
+-- to put on instead is yours to pick). Equipment, not auras, so it reads fine while buffs are hidden. Returns
+-- (nil, true) when in a raid with real trinkets on, and never "present" while wearing one (so swapping one on isn't
+-- reported as a buff that fell off).
+function Eval.trinket(entry, ctx)
+    if ctx.instance ~= "raid" then return nil, nil end
+    local found = {}
+    for _, slot in ipairs({ 13, 14 }) do
+        local id = ns.Num(ns.Read(GetInventoryItemID, "player", slot))
+        local noStats, known = false, nil
+        if id then noStats, known = NoStatTrinket(id) end
+        if noStats then
+            found[#found + 1] = { slot = slot, item = id, name = TrinketName(id, known, slot), what = known and known.what,
+                icon = ns.Read(GetInventoryItemTexture, "player", slot) or ItemIcon(id) }
+        end
+    end
+    if #found == 0 then return nil, true end
+    local names, ids = {}, {}
+    for _, t in ipairs(found) do names[#names + 1] = t.name; ids[#ids + 1] = t.item end
+    return { state = "missing", icon = found[1].icon or 134400, buffName = table.concat(names, " and "),
+        trinkets = found, sig = table.concat(ids, "+") }, nil
+end
+
 function Eval.food(entry, ctx)
     local s = ns.db.settings
     if ctx.maxLevel and not s.foodAtMaxLevel then return nil, nil end
@@ -749,6 +793,31 @@ end
 
 local lastSummary = ""
 local oilTipShown = false   -- the healer oil tip: once per session
+-- The no-stat trinket, checked in every state (it's equipment: readable even when buffs aren't). One loud warning
+-- per trinket set: entering the raid with it on, or putting it on there. Snoozed or hidden: no icon, no warning.
+local trinketWarned = nil
+local function TrinketCheck(ctx, out)
+    local entry = D.byKey.TRINKET
+    if not entry or not R.Enabled(entry.key, entry.default) then trinketWarned = nil return end
+    local rec, fine = Eval.trinket(entry, ctx)
+    if fine then R.hidden[entry.key] = nil end
+    if not rec then trinketWarned = nil return end
+    rec.key, rec.entry = entry.key, entry
+    if ctx.dead or ctx.taxi then return end
+    if (R.snoozed[entry.key] and R.snoozed[entry.key] > ctx.now) or R.hidden[entry.key] then return end
+    out[#out + 1] = rec
+    if trinketWarned == rec.sig then return end
+    trinketWarned = rec.sig
+    local t = rec.trinkets[1]
+    log.info("No-stat trinket in a raid: %s (%s)", rec.buffName, rec.sig)
+    local text = ("|cffff5555%s %s no stats.|r %s before the pull.%s"):format(rec.buffName,
+        #rec.trinkets > 1 and "give" or "gives",
+        #rec.trinkets > 1 and "Swap them for raid trinkets" or "Swap it for a raid trinket",
+        (#rec.trinkets == 1 and t.what) and (" (It's for " .. t.what .. ".)") or "")
+    Announce("final", text, true, 1, 0.3, 0.3)
+end
+R.TrinketCheck = TrinketCheck
+
 function R.Evaluate(reason)
     if not ns.db or not D.byKey then return end
     local ctx = Context()
@@ -784,13 +853,13 @@ function R.Evaluate(reason)
         R.frozen, R.frozenWhy = true, A.why
         local keep = {}
         for _, old in ipairs(R.reminders) do
-            if old.state == "missing" and old.entry.kind ~= "other" then
+            if old.state == "missing" and old.entry.kind ~= "other" and old.entry.kind ~= "trinket" then
                 old.frozen = true
                 keep[old.key] = old
             end
         end
         for _, entry in ipairs(D.ENTRIES) do
-            if EntryApplies(entry, ctx.class) and R.Enabled(entry.key, entry.default) then
+            if entry.kind ~= "trinket" and EntryApplies(entry, ctx.class) and R.Enabled(entry.key, entry.default) then
                 local rec = Eval[entry.kind](entry, ctx)
                 if rec and (rec.state == "soon" or rec.state == "final") then
                     rec.key, rec.entry, rec.frozen = entry.key, entry, true
@@ -807,6 +876,7 @@ function R.Evaluate(reason)
             end
         end
         for _, old in pairs(keep) do out[#out + 1] = old end
+        TrinketCheck(ctx, out)
         table.sort(out, Sort)
         R.reminders, R.asks = out, {}
         ns.Fire("REMINDERS", R.reminders, R.asks, ctx)
@@ -820,7 +890,7 @@ function R.Evaluate(reason)
     R.frozen, R.frozenWhy = false, nil
 
     for _, entry in ipairs(D.ENTRIES) do
-        if EntryApplies(entry, ctx.class) and R.Enabled(entry.key, entry.default) then
+        if entry.kind ~= "trinket" and EntryApplies(entry, ctx.class) and R.Enabled(entry.key, entry.default) then
             local rec, isPresent
             if GroupMode(entry, ctx) then rec, isPresent = EvalGroup(entry, ctx)
             else rec, isPresent = Eval[entry.kind](entry, ctx) end
@@ -851,6 +921,7 @@ function R.Evaluate(reason)
         end
     end
     EvaluateOthers(ctx, readable, out)
+    TrinketCheck(ctx, out)
     if ctx.dead or ctx.taxi or ctx.pvp then
         for i = #out, 1, -1 do if out[i].entry.kind == "other" then table.remove(out, i) end end
     end
@@ -877,7 +948,10 @@ function R.Evaluate(reason)
         local missing = {}
         for _, rec in ipairs(out) do
             -- food has its own "you have food but no Well Fed" line
-            if rec.state == "missing" and rec.entry.kind ~= "food" then missing[#missing + 1] = Label(rec.entry, rec) end
+            -- (the trinket has its own loud warning)
+            if rec.state == "missing" and rec.entry.kind ~= "food" and rec.entry.kind ~= "trinket" then
+                missing[#missing + 1] = Label(rec.entry, rec)
+            end
         end
         if #missing > 0 then
             ns.Print("Missing: %s. Click the icons to fix (right-click: snooze 10 min).", table.concat(missing, ", "))
@@ -890,7 +964,7 @@ function R.Refresh(reason) ns.Debounce("evaluate", 0.1, function() R.Evaluate(re
 
 ---------------------------------------------------------------------------
 -- Before the pull (raids): a ready check or a pull timer (DBM's and BigWigs' are the game's countdown) with no
--- flask or no weapon oil on you gets one loud warning: center text, sound and a chat line. Snoozed or hidden
+-- flask or no weapon oil on you, or a trinket with no stats, gets one loud warning: center text, sound and a chat line. Snoozed or hidden
 -- reminders still warn here (it's the last chance); unchecking them in the options turns this off too.
 ---------------------------------------------------------------------------
 local lastPullWarning = 0
@@ -900,13 +974,20 @@ local function PullCheck(why)
     local A = ns.Auras
     A.Read("pullCheck")
     A.ReadWeapons()
-    if not A.readable then
-        log.info("Pull check (%s): buffs can't be read right now (%s), no warning", why, tostring(A.why))
-        return
-    end
     local missing, fixes = {}, {}
+    -- the trinket is equipment: checked even when buffs can't be read
+    local trinket = D.byKey.TRINKET
+    if trinket and R.Enabled(trinket.key, trinket.default) then
+        local rec = Eval.trinket(trinket, ctx)
+        if rec then
+            missing[#missing + 1] = ("%s on (no stats)"):format(rec.buffName)
+            fixes[#fixes + 1] = #rec.trinkets > 1 and "swap them for raid trinkets" or "swap it for a raid trinket"
+        end
+    end
     local flask = D.byKey.FLASK
-    if flask and R.Enabled(flask.key, flask.default) then
+    if not A.readable then
+        log.info("Pull check (%s): buffs can't be read right now (%s), only the trinket checked", why, tostring(A.why))
+    elseif flask and R.Enabled(flask.key, flask.default) then
         local rec = Eval.flask(flask, ctx)
         if rec and rec.state == "missing" then
             missing[#missing + 1] = "no flask"
@@ -916,7 +997,7 @@ local function PullCheck(why)
     end
     for _, key in ipairs({ "WEAPON_MH", "WEAPON_OH" }) do
         local e = D.byKey[key]
-        if e and EntryApplies(e, ctx.class) and R.Enabled(e.key, e.default) then
+        if A.readable and e and EntryApplies(e, ctx.class) and R.Enabled(e.key, e.default) then
             local rec = Eval.poison(e, ctx)
             if rec and rec.state == "missing" and missing[#missing] ~= "no weapon oil" then
                 missing[#missing + 1] = "no weapon oil"

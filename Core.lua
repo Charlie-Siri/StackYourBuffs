@@ -40,6 +40,8 @@ local DB_DEFAULTS = {
         -- other buffs you get (camp, elixirs, world buffs...): default watch mode
         watchOthers = "chat",    -- off | chat | icon
         watchMinMinutes = 5,     -- only buffs lasting at least this long are watched
+        -- trinkets: [itemID] = true (no stats: warn in raids) or false (fine), set with /syb trinket
+        trinkets = {},
     },
 }
 
@@ -287,6 +289,7 @@ ns.On("PLAYER_REGEN_DISABLED", function() ns.Fire("COMBAT", true) end)
 local HELP = {
     "/syb - options window",
     "/syb status - what is tracked right now and why",
+    "/syb trinket [1|2] - your trinkets; with 1 or 2, mark that one as having no stats (or not)",
     "/syb test - show a preview of every reminder for 20 s",
     "/syb move | lock - drag the reminder rows",
     "/syb dragkey alt|ctrl|shift|off - hold it and drag any icon to move the rows (default alt)",
@@ -301,6 +304,41 @@ local HELP = {
     "/syb diag - check what this client supports",
     "/syb log [n] | log level <lvl> | log echo [on|off] | log clear",
 }
+
+-- /syb trinket: what's in your trinket slots and whether it counts as "no stats"; /syb trinket 1|2 flips that
+-- trinket's mark (saved for every character).
+function ns.TrinketCommand(rest)
+    local R = ns.Rules
+    local n = tonumber(rest)
+    if n == 1 or n == 2 then
+        local slot = 12 + n
+        local id = ns.Num(ns.Read(GetInventoryItemID, "player", slot))
+        if not id then ns.Print("Nothing in trinket slot %d.", n) return end
+        local noStats, known = R.NoStatTrinket(id)
+        local name = R.TrinketName(id, known, slot)
+        local listed = ns.Data.NO_STAT_TRINKETS[id] ~= nil
+        -- flipping back to the built-in answer drops the mark instead of storing it
+        local want = not noStats
+        if want == listed then ns.db.settings.trinkets[id] = nil else ns.db.settings.trinkets[id] = want end
+        ns.Print(want and "%s now counts as a trinket with no stats: you'll be warned when you wear it in a raid."
+            or "%s now counts as a real trinket: no warning for it.", name)
+        R.Refresh("trinketMark")
+        return
+    end
+    for i = 1, 2 do
+        local id = ns.Num(ns.Read(GetInventoryItemID, "player", 12 + i))
+        if id then
+            local noStats, known = R.NoStatTrinket(id)
+            local mark = ns.db.settings.trinkets[id]
+            ns.Print("Trinket %d: %s%s%s.", i, R.TrinketName(id, known, 12 + i),
+                noStats and " |cffff5555(no stats: warned in raids)|r" or " (fine)",
+                mark ~= nil and " - your mark" or "")
+        else
+            ns.Print("Trinket %d: empty.", i)
+        end
+    end
+    ns.Print("/syb trinket 1 or 2 marks that trinket as having no stats, or clears it.")
+end
 
 local function Toggle(key, label, rest)
     local s = ns.db.settings
@@ -372,6 +410,8 @@ SlashCmdList.STACKYOURBUFFS = function(input)
             else
                 ns.Print("Buff requests are sent by: %s. Use /syb ask whisper|party|off.", ns.db.settings.askMode)
             end
+        elseif cmd == "trinket" or cmd == "trinkets" then
+            ns.TrinketCommand(rest)
         elseif cmd == "auras" then
             ns.Fire("DUMP_AURAS")
         elseif cmd == "diag" then

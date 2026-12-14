@@ -57,6 +57,9 @@ D.ENTRIES = {
           { name = "Flask of the Titans", ids = { 17626 } },
           { name = "Chromatic Resistance", ids = { 17629 } },
       } },
+    -- A trinket that gives no stats (D.NO_STAT_TRINKETS, plus your own /syb trinket marks), only inside raid
+    -- instances: a SWAP icon and one loud warning when you enter the raid or put it on, and at the ready check.
+    { key = "TRINKET", kind = "trinket", label = "No-stat trinket (in raids)", default = true, order = 5 },
     -- Weapon oils and stones: reminded only while one is in your bags (and usable on that weapon), never in inns and
     -- cities (they last 30 min: put them on when you head out). Which one: see Rules' WeaponItems. A healer in a
     -- raid with no oil at all still gets a (non-clickable) reminder to bring Lesser Mana Oil.
@@ -224,6 +227,16 @@ D.FLASK_FOR = {
     PHYSICAL = { "TITANS" },
 }
 D.ROLE_TEXT = { HEALER = "Healers", CASTER = "Casters", TANK = "Tanks", PHYSICAL = "Melee and hunters" }
+
+-- Trinkets with no stats at all: worn for reputation, travel or a gadget and easy to forget before a raid. Only
+-- these: trinkets whose only power is a Use: effect (Zandalarian Hero Medallion, Diamond Flask...) are raid trinkets,
+-- and the ones with stats against undead (Seal/Rune of the Dawn) still count in some raids, so neither is guessed
+-- from the tooltip. PvP insignias are left out (worn on purpose against fears). /syb trinket marks others.
+D.NO_STAT_TRINKETS = {
+    [12846] = { name = "Argent Dawn Commission", what = "Argent Dawn reputation and Scourgestones" },
+    [11122] = { name = "Carrot on a Stick", what = "faster mount speed" },
+    [273298] = { name = "Lookie's Spyglass", what = "a spyglass to look far away" },   -- new in Forever
+}
 
 D.CASTER_CLASSES = { MAGE = true, PRIEST = true, WARLOCK = true, DRUID = true }
 -- Weapon subclass (GetItemInfoInstant) -> which stone fits. Others (fist weapons...) try both.

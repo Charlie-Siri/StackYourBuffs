@@ -133,6 +133,9 @@ local function StateLine(rec, now)
         if rec.entry.kind == "food" and not rec.use then return "Not Well Fed, and no Well Fed food in your bags.", 1, 0.3, 0.3 end
         if rec.entry.kind == "flask" and not rec.use then return "No flask on you, and none in your bags.", 1, 0.3, 0.3 end
         if rec.entry.kind == "poison" and not rec.use then return "No oil on your weapon, and none in your bags.", 1, 0.3, 0.3 end
+        if rec.entry.kind == "trinket" then
+            return ((rec.trinkets and #rec.trinkets > 1) and "Both your trinkets give no stats." or "This trinket gives no stats."), 1, 0.3, 0.3
+        end
         return "Missing.", 1, 0.3, 0.3
     elseif remaining then
         local stacks = rec.stacks and (" (%d/3)"):format(rec.stacks) or ""
@@ -177,6 +180,14 @@ local function ShowTooltip(button)
     if rec.entry.kind == "flask" and rec.want and not (rec.use and rec.use.item == rec.want.item) then
         GameTooltip:AddLine(("%s drink %s (%s)."):format(ns.Data.ROLE_TEXT[rec.role] or "You", rec.want.name,
             rec.want.what), 0.5, 1, 0.5, true)
+    end
+    if rec.trinkets then
+        for _, t in ipairs(rec.trinkets) do
+            GameTooltip:AddLine(("%s (trinket %d)%s"):format(t.name, t.slot - 12, t.what and (": " .. t.what) or ""),
+                1, 1, 1, true)
+        end
+        GameTooltip:AddLine("Swap it for a raid trinket before the pull (character window).", 0.5, 1, 0.5, true)
+        GameTooltip:AddLine("Not a mistake? /syb trinket 1 or 2 stops this warning for that trinket.", 0.7, 0.7, 0.7, true)
     end
     if rec.betterOil then
         local o = rec.betterOil
@@ -343,6 +354,7 @@ local function Paint(b, rec, now)
         text = rec.lostAt and "GONE" or (e.kind == "food" and (rec.use and "EAT" or "NO FOOD"))
             or (e.kind == "flask" and (rec.use and "DRINK" or "NO FLASK"))
             or (e.kind == "poison" and not rec.use and "NO OIL")
+            or (e.kind == "trinket" and "SWAP")
             or (e.kind == "bedroll" and "UNROLL") or (e.verb and rec.use and e.verb) or (rec.cast and "CAST") or (rec.use and "APPLY") or "MISSING"
     elseif remaining then
         text = ns.Short(remaining)

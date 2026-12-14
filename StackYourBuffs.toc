@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: Stack Your Buffs
-## Notes: Reminds you before your buffs run out and when they fall off: class buffs, Well Fed food (+XP), Cozy Sleeping Bag, Elemental Attractor, raid flasks, weapon oils, stones and poisons. Ask party members for buffs in one click. /syb
-## Version: 0.4.0
+## Notes: Reminds you before your buffs run out and when they fall off: class buffs, Well Fed food (+XP), Cozy Sleeping Bag, Elemental Attractor, raid flasks, no-stat trinkets in raids, weapon oils, stones and poisons. Ask party members for buffs in one click. /syb
+## Version: 0.5.0
 ## IconTexture: 136000
 ## SavedVariables: StackYourBuffsDB, StackYourBuffsLog
 ## SavedVariablesPerCharacter: StackYourBuffsCharDB

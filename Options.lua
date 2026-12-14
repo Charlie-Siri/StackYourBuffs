@@ -204,6 +204,8 @@ function Rebuild()
             elseif entry.kind == "itembuff" then
                 tip = ("While the %s is in your bags: a USE icon when its buff (%s) is missing, and the usual warnings before it runs out. Not in inns and cities."):format(
                     entry.label, entry.also and entry.also[1] and (entry.also[1].localName or entry.also[1].name) or "?")
+            elseif entry.kind == "trinket" then
+                tip = "Inside raids only: a SWAP icon and one loud warning when you're wearing a trinket that gives no stats (Argent Dawn Commission, Carrot on a Stick, Lookie's Spyglass), when you enter the raid or put it on there, and again at the ready check or pull timer. /syb trinket marks other trinkets."
             elseif entry.kind == "flask" then
                 tip = "Inside raids only: a DRINK icon when no flask is on you (the best one in your bags for your role: Distilled Wisdom for healers, Supreme Power for casters, Titans for the rest), NO FLASK when you have none, and warnings before it runs out. A ready check or pull timer with no flask or no weapon oil on you gets a loud warning."
             end

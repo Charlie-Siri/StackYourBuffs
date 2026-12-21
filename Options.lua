@@ -348,7 +348,7 @@ ns.Listen("DIAG", function()
         "issecretvalue", "C_Spell.GetSpellName", "C_Spell.GetSpellInfo", "C_Spell.GetSpellTexture", "IsPlayerSpell",
         "C_SpellBook.IsSpellKnown", "C_Container.GetContainerItemInfo", "C_Container.GetItemCooldown",
         "C_TooltipInfo.GetItemByID", "GetWeaponEnchantInfo", "C_ChatInfo.SendChatMessage", "SendChatMessage",
-        "RaidNotice_AddMessage", "UnitInRange", "C_Item.GetItemInfo", "C_Item.GetItemInfoInstant" }
+        "UnitInRange", "C_Item.GetItemInfo", "C_Item.GetItemInfoInstant" }
     local yes, no = {}, {}
     for _, api in ipairs(apis) do
         if has(api) then yes[#yes + 1] = api else no[#no + 1] = api end

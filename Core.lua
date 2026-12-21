@@ -242,14 +242,48 @@ function ns.Sound(kind)
 end
 
 -- Center-screen text, like a raid warning (only for the important events).
+-- In its own frame: using RaidWarningFrame taints it, and Blizzard's boss messages then error on secret values.
+local BIG_HOLD, BIG_FADE = 5, 1
+local bigFrame = CreateFrame("Frame", "StackYourBuffsBigText", UIParent)
+bigFrame:SetSize(800, 60)
+bigFrame:SetPoint("TOP", UIParent, "TOP", 0, -270)
+bigFrame:SetFrameStrata("HIGH")
+bigFrame:Hide()
+local bigLines = {} -- newest first
+for i = 1, 2 do
+    local fs = bigFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge")
+    fs:SetPoint("TOP", 0, -(i - 1) * 30)
+    fs:SetWidth(800)
+    fs:SetWordWrap(false)
+    bigLines[i] = { fs = fs, ends = 0 }
+end
+
+local function DrawBigText()
+    local now, any = GetTime(), false
+    for _, line in ipairs(bigLines) do
+        local left = line.ends - now
+        line.fs:SetShown(left > 0)
+        if left > 0 then
+            any = true
+            line.fs:SetAlpha(math.min(1, left / BIG_FADE))
+        end
+    end
+    if not any then bigFrame:Hide() end
+end
+bigFrame:SetScript("OnUpdate", DrawBigText)
+
 function ns.BigText(text, r, g, b)
     if not ns.db.settings.bigText then return end
-    local frame = RaidWarningFrame
-    if frame and RaidNotice_AddMessage then
-        pcall(RaidNotice_AddMessage, frame, text, { r = r or 1, g = g or 0.8, b = b or 0.2 })
-    elseif UIErrorsFrame then
-        pcall(UIErrorsFrame.AddMessage, UIErrorsFrame, text, r or 1, g or 0.8, b or 0.2)
-    end
+    local new, old = bigLines[1], bigLines[2]
+    old.fs:SetText(new.fs:GetText() or "")
+    old.fs:SetTextColor(new.fs:GetTextColor())
+    old.ends = new.ends
+    new.fs:SetText(text)
+    new.fs:SetTextColor(r or 1, g or 0.8, b or 0.2)
+    new.ends = GetTime() + BIG_HOLD + BIG_FADE
+    bigFrame:Show()
+    DrawBigText()
+    log.debug("Big text: %s", text)
 end
 
 ---------------------------------------------------------------------------

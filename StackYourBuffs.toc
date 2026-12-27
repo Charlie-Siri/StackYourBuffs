@@ -1,12 +1,19 @@
 ## Interface: 16001
 ## Title: Stack Your Buffs
 ## Notes: Reminds you before your buffs run out and when they fall off: class buffs, Well Fed food (+XP), Cozy Sleeping Bag, Elemental Attractor, raid flasks, no-stat trinkets in raids, weapon oils, stones and poisons. Ask party members for buffs in one click. /syb
-## Version: 0.5.1
+## Notes-esES: Te avisa antes de que se acaben tus beneficios y cuando los pierdes: beneficios de clase, comida de Bien alimentado (+XP), Saco de dormir acogedor, Atractor elemental, frascos de banda, alhajas sin estadísticas en bandas, y aceites, piedras y venenos de arma. Pide beneficios al grupo con un clic. /syb
+## Notes-esMX: Te avisa antes de que se acaben tus potenciaciones y cuando las pierdes: potenciaciones de clase, comida de Bien alimentado (+XP), Bolsa de dormir acogedora, Atractor elemental, frascos de banda, abalorios sin estadísticas en bandas, y aceites, piedras y venenos de arma. Pide potenciaciones al grupo con un clic. /syb
+## Notes-ptBR: Avisa antes de seus bônus acabarem e quando você os perde: bônus de classe, comida de Bem Alimentado (+XP), Saco de Dormir Aconchegante, Captador Elemental, frascos de raide, berloques sem atributos em raides, e óleos, pedras e venenos de arma. Peça bônus ao grupo com um clique. /syb
+## Version: 0.6.0
 ## IconTexture: 136000
 ## SavedVariables: StackYourBuffsDB, StackYourBuffsLog
 ## SavedVariablesPerCharacter: StackYourBuffsCharDB
 
 Log.lua
+Locale.lua
+Locales\esES.lua
+Locales\esMX.lua
+Locales\ptBR.lua
 Core.lua
 Data.lua
 Auras.lua

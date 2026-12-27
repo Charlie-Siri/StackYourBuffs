@@ -10,6 +10,7 @@
 -- summed up in one line after you are back.
 local addonName, ns = ...
 local log = ns.Logger("Rules")
+local L = ns.L
 local D = ns.Data
 
 local R = {
@@ -126,17 +127,17 @@ local function OwnRole(ctx)
     local heal, dmg = SpellBonuses()
     local role, why
     if heal >= 150 and heal >= dmg * 1.5 then
-        role, why = "HEALER", ("healing gear: +%d healing, +%d spell damage"):format(heal, dmg)
+        role, why = "HEALER", (L["healing gear: +%d healing, +%d spell damage"]):format(heal, dmg)
     elseif ns.Roles.IsHealer("player") then
-        role, why = "HEALER", "healing in this group"
+        role, why = "HEALER", L["healing in this group"]
     else
         for _, t in ipairs(ns.Yes(IsInGroup) and ns.Roles.Tanks() or {}) do
-            if t.unit == "player" or ns.Yes(UnitIsUnit, t.unit, "player") then role, why = "TANK", "tanking in this group" end
+            if t.unit == "player" or ns.Yes(UnitIsUnit, t.unit, "player") then role, why = "TANK", L["tanking in this group"] end
         end
         if not role and (dmg >= 150 or ctx.class == "MAGE" or ctx.class == "WARLOCK") then
-            role, why = "CASTER", ("+%d spell damage"):format(dmg)
+            role, why = "CASTER", (L["+%d spell damage"]):format(dmg)
         end
-        if not role then role, why = "PHYSICAL", ("+%d healing, +%d spell damage"):format(heal, dmg) end
+        if not role then role, why = "PHYSICAL", (L["+%d healing, +%d spell damage"]):format(heal, dmg) end
     end
     ctx.role, ctx.roleWhy = role, why
     if role ~= lastRole then
@@ -252,7 +253,7 @@ function Eval.poison(entry, ctx)
     local use = item and { item = item, name = itemName, count = count, slot = entry.slot }
     -- healers: Mana Oil gives mana back. When the best you have is another oil (or none), say what to bring.
     local betterOil = entry.weaponItem and OwnRole(ctx) == "HEALER"
-        and not (itemName and itemName:find("Mana Oil", 1, true)) and D.HEALER_OIL or nil
+        and not (item and ns.Bags.IsKind(item, "Mana Oil")) and D.HEALER_OIL or nil
     if w.has then
         local remaining = w.expires - ctx.now
         local lead, final = Windows("spell", w.duration)
@@ -321,7 +322,7 @@ local function TrinketName(id, known, slot)
         local link = ns.Read(GetInventoryItemLink, "player", slot)
         name = type(link) == "string" and link:match("%[(.-)%]") or nil
     end
-    return name or (known and known.name) or ("item " .. id)
+    return name or (known and known.name) or (L["item %d"]):format(id)
 end
 R.TrinketName = TrinketName
 
@@ -344,7 +345,7 @@ function Eval.trinket(entry, ctx)
     if #found == 0 then return nil, true end
     local names, ids = {}, {}
     for _, t in ipairs(found) do names[#names + 1] = t.name; ids[#ids + 1] = t.item end
-    return { state = "missing", icon = found[1].icon or 134400, buffName = table.concat(names, " and "),
+    return { state = "missing", icon = found[1].icon or 134400, buffName = table.concat(names, L[" and "]),
         trinkets = found, sig = table.concat(ids, "+") }, nil
 end
 
@@ -375,7 +376,7 @@ function Eval.bedroll(entry, ctx)
     local have = ns.Bags.Count(B.item) > 0
     local aura = ns.Auras.byId[B.buff] or ns.Auras.byName[B.localName or B.buffName]
     local cooldown = have and ns.Bags.Cooldown(B.item) or 0
-    local use = have and { item = B.item, name = "Cozy Sleeping Bag", cooldown = cooldown }
+    local use = have and { item = B.item, name = ns.Bags.names[B.item] or entry.label, cooldown = cooldown }
     if aura then
         local stacks = math.max(1, math.min(B.maxStacks, aura.count))
         local remaining = aura.expires > 0 and (aura.expires - ctx.now) or B.duration
@@ -444,28 +445,31 @@ local otherLostShown = {} -- [auraName] = GetTime() lost (icon mode shows it for
 
 local function Label(entry, rec)
     local label = (rec and rec.buffName) or entry.label
-    if rec and rec.unit and rec.unit ~= "player" and rec.who then label = label .. " on " .. rec.who end
+    if rec and rec.unit and rec.unit ~= "player" and rec.who then label = (L["%s on %s"]):format(label, rec.who) end
     return label
 end
 
 local function Fix(entry, rec)
-    if rec.cast then return "click the icon to cast it" end
+    if rec.cast then return L["click the icon to cast it"] end
     if rec.use and entry.kind == "food" then
-        return ("click the icon to eat %s%s"):format(rec.use.name, rec.use.xp and " (+5% XP)" or "")
+        return (L["click the icon to eat %s%s"]):format(rec.use.name, rec.use.xp and L[" (+5% XP)"] or "")
     end
-    if rec.use and entry.kind == "bedroll" then return "click the icon to unroll the bag and lie on it for a minute" end
-    if rec.use and entry.kind == "itembuff" then return ("click the icon to use the %s"):format(entry.label) end
-    if rec.use and entry.kind == "flask" then return ("click the icon to drink %s"):format(rec.use.name) end
-    if rec.use then return ("click the icon to apply %s"):format(rec.use.name) end
+    if rec.use and entry.kind == "bedroll" then return L["click the icon to unroll the bag and lie on it for a minute"] end
+    if rec.use and entry.kind == "itembuff" then return (L["click the icon to use the %s"]):format(entry.label) end
+    if rec.use and entry.kind == "flask" then return (L["click the icon to drink %s"]):format(rec.use.name) end
+    if rec.use then return (L["click the icon to apply %s"]):format(rec.use.name) end
     return nil
 end
 
+local EARLY_DETAIL = L[" (dispelled, cancelled or replaced)"]
 local function Announce(kind, text, big, r, g, b)
     local s = ns.db.settings
     if s.chat then ns.Print(text) else log.info("Alert (chat off): %s", text) end
     if big then
         local headline = ns.StripColors(text):match("^(.-%.)%s") or ns.StripColors(text)
-        ns.BigText(headline:gsub(" %(dispelled, cancelled or replaced%)", ""), r, g, b)
+        local from, to = headline:find(EARLY_DETAIL, 1, true)
+        if from then headline = headline:sub(1, from - 1) .. headline:sub(to + 1) end
+        ns.BigText(headline, r, g, b)
     end
     ns.Sound(kind)
 end
@@ -477,11 +481,10 @@ local function OnLost(entry, rec, ctx, info)
         deathLosses[#deathLosses + 1] = name
         return
     end
-    local how = info.expired and "ran out" or "fell off early (dispelled, cancelled or replaced)"
-    log.info("Lost: %s %s (%s)", name, how, entry and entry.key or "other")
+    log.info("Lost: %s %s (%s)", name, info.expired and "ran out" or "fell off early", entry and entry.key or "other")
     if entry and R.snoozed[entry.key] and R.snoozed[entry.key] > ctx.now then return end
     local fix = rec and entry and Fix(entry, rec)
-    local text = ("|cffff5555%s %s.|r%s"):format(name, how, fix and (" " .. fix:gsub("^%l", string.upper) .. ".") or "")
+    local text = (info.expired and L["|cffff5555%s ran out.|r%s"] or L["|cffff5555%s fell off early (dispelled, cancelled or replaced).|r%s"]):format(name, fix and (" " .. fix:gsub("^%l", string.upper) .. ".") or "")
     local big = entry ~= nil
     Announce("lost", text, big, 1, 0.3, 0.3)
     if entry and entry.kind == "food" then foodAlertAt = ctx.now end
@@ -496,8 +499,8 @@ function R.FinalWarning(entry, key, rec, ctx, estimated)
     if (R.snoozed[key] and R.snoozed[key] > ctx.now) or R.hidden[key] then return end
     local fix = not estimated and Fix(entry, rec)
     local what = rec.charges and rec.charges > 0 and rec.charges <= 5 and
-        ("%s has %d charges left"):format(Label(entry, rec), rec.charges) or
-        ("%s ends in %s%s"):format(Label(entry, rec), estimated and "about " or "", ns.Clock(rec.remaining))
+        (L["%s has %d charges left"]):format(Label(entry, rec), rec.charges) or
+        (estimated and L["%s ends in about %s"] or L["%s ends in %s"]):format(Label(entry, rec), ns.Clock(rec.remaining))
     local big = entry.kind == "bedroll" or entry.kind == "food"
     log.info("Final warning: %s%s", what, estimated and " (estimated: buffs unreadable here)" or "")
     Announce("final", ("|cffffd100%s.|r%s"):format(what, fix and (" " .. fix:gsub("^%l", string.upper) .. ".") or ""),
@@ -535,8 +538,8 @@ local function Transitions(entry, key, rec, isPresent, ctx, readable, suppressed
         if ready and not was and not lostSince[key] and ctx.now - foodAlertAt > 300 and not deathLosses then
             foodAlertAt = ctx.now
             if not (R.snoozed[key] and R.snoozed[key] > ctx.now) and not R.hidden[key] then
-                Announce("food", ("|cff88ff88You have %s%s but no Well Fed.|r Click the food icon to eat it."):format(
-                    rec.use.name, rec.use.xp and " (+5% kill XP)" or ""), false)
+                Announce("food", (L["|cff88ff88You have %s%s but no Well Fed.|r Click the food icon to eat it."]):format(
+                    rec.use.name, rec.use.xp and L[" (+5% kill XP)"] or ""), false)
             end
         end
         R.foodReadyBefore = ready
@@ -609,7 +612,7 @@ local function EvaluateOthers(ctx, readable, out)
                         else
                             log.info("Lost (watched, %s): %s %s", mode, name, expired and "ran out" or "fell off early")
                             if s.chat then
-                                ns.Print("%s %s.", name, expired and "ran out" or "fell off early")
+                                ns.Print(expired and L["%s ran out."] or L["%s fell off early."], name)
                             end
                             otherLostShown[name] = ctx.now
                         end
@@ -619,7 +622,7 @@ local function EvaluateOthers(ctx, readable, out)
                     if not lostSince[key] then present[key] = a ~= nil end
                 end
                 if rec and rec.state == "final" and lastState[key] ~= "final" and s.chat then
-                    ns.Print("%s ends in %s.", name, ns.Clock(rec.remaining))
+                    ns.Print(L["%s ends in %s."], name, ns.Clock(rec.remaining))
                 end
                 lastState[key] = rec and rec.state
                 if a then presentState[key] = rec and rec.state or "fine" end
@@ -810,10 +813,9 @@ local function TrinketCheck(ctx, out)
     trinketWarned = rec.sig
     local t = rec.trinkets[1]
     log.info("No-stat trinket in a raid: %s (%s)", rec.buffName, rec.sig)
-    local text = ("|cffff5555%s %s no stats.|r %s before the pull.%s"):format(rec.buffName,
-        #rec.trinkets > 1 and "give" or "gives",
-        #rec.trinkets > 1 and "Swap them for raid trinkets" or "Swap it for a raid trinket",
-        (#rec.trinkets == 1 and t.what) and (" (It's for " .. t.what .. ".)") or "")
+    local text = (#rec.trinkets > 1 and L["|cffff5555%s give no stats.|r Swap them for raid trinkets before the pull.%s"]
+        or L["|cffff5555%s gives no stats.|r Swap it for a raid trinket before the pull.%s"]):format(rec.buffName,
+        (#rec.trinkets == 1 and t.what) and (L[" (It's for %s.)"]):format(t.what) or "")
     Announce("final", text, true, 1, 0.3, 0.3)
 end
 R.TrinketCheck = TrinketCheck
@@ -838,7 +840,7 @@ function R.Evaluate(reason)
             local list = deathLosses or {}
             deathLosses = nil
             if #list > 0 then
-                ns.Print("Lost on death: %s.", table.concat(list, ", "))
+                ns.Print(L["Lost on death: %s."], table.concat(list, ", "))
             else
                 log.info("Back alive: no tracked buffs lost")
             end
@@ -883,7 +885,7 @@ function R.Evaluate(reason)
         return
     end
     if ctx.combat then
-        R.frozen, R.frozenWhy = true, "in combat"
+        R.frozen, R.frozenWhy = true, L["in combat"]
         ns.Fire("REMINDERS", R.reminders, R.asks, ctx)
         return
     end
@@ -906,9 +908,9 @@ function R.Evaluate(reason)
                 oilTipShown = true
                 local o = rec.betterOil
                 if rec.use then
-                    ns.Print("Healer tip: %s (%s) does more for your mana than %s.", o.name, o.what, rec.use.name)
+                    ns.Print(L["Healer tip: %s (%s) does more for your mana than %s."], o.name, o.what, rec.use.name)
                 else
-                    ns.Print("Healer tip: no weapon oil in your bags. Bring %s (%s) to raids.", o.name, o.what)
+                    ns.Print(L["Healer tip: no weapon oil in your bags. Bring %s (%s) to raids."], o.name, o.what)
                 end
             end
             if rec then
@@ -954,7 +956,7 @@ function R.Evaluate(reason)
             end
         end
         if #missing > 0 then
-            ns.Print("Missing: %s. Click the icons to fix (right-click: snooze 10 min).", table.concat(missing, ", "))
+            ns.Print(L["Missing: %s. Click the icons to fix (right-click: snooze 10 min)."], table.concat(missing, ", "))
         end
     end
     ns.Fire("REMINDERS", R.reminders, R.asks, ctx)
@@ -980,8 +982,8 @@ local function PullCheck(why)
     if trinket and R.Enabled(trinket.key, trinket.default) then
         local rec = Eval.trinket(trinket, ctx)
         if rec then
-            missing[#missing + 1] = ("%s on (no stats)"):format(rec.buffName)
-            fixes[#fixes + 1] = #rec.trinkets > 1 and "swap them for raid trinkets" or "swap it for a raid trinket"
+            missing[#missing + 1] = (L["%s on (no stats)"]):format(rec.buffName)
+            fixes[#fixes + 1] = #rec.trinkets > 1 and L["swap them for raid trinkets"] or L["swap it for a raid trinket"]
         end
     end
     local flask = D.byKey.FLASK
@@ -990,9 +992,9 @@ local function PullCheck(why)
     elseif flask and R.Enabled(flask.key, flask.default) then
         local rec = Eval.flask(flask, ctx)
         if rec and rec.state == "missing" then
-            missing[#missing + 1] = "no flask"
-            fixes[#fixes + 1] = rec.use and ("click the flask icon to drink %s"):format(rec.use.name)
-                or ("%s drink %s (%s)"):format(D.ROLE_TEXT[ctx.role] or "You", rec.want.name, rec.want.what)
+            missing[#missing + 1] = L["no flask"]
+            fixes[#fixes + 1] = rec.use and (L["click the flask icon to drink %s"]):format(rec.use.name)
+                or (L["%s drink %s (%s)"]):format(D.ROLE_TEXT[ctx.role] or L["You"], rec.want.name, rec.want.what)
         end
     end
     for _, key in ipairs({ "WEAPON_MH", "WEAPON_OH" }) do
@@ -1000,16 +1002,16 @@ local function PullCheck(why)
         if A.readable and e and EntryApplies(e, ctx.class) and R.Enabled(e.key, e.default) then
             local rec = Eval.poison(e, ctx)
             if rec and rec.state == "missing" and missing[#missing] ~= "no weapon oil" then
-                missing[#missing + 1] = "no weapon oil"
-                fixes[#fixes + 1] = rec.use and ("click the oil icon to apply %s"):format(rec.use.name)
-                    or ("bring %s (%s)"):format(rec.betterOil.name, rec.betterOil.what)
+                missing[#missing + 1] = L["no weapon oil"]
+                fixes[#fixes + 1] = rec.use and (L["click the oil icon to apply %s"]):format(rec.use.name)
+                    or (L["bring %s (%s)"]):format(rec.betterOil.name, rec.betterOil.what)
             end
         end
     end
     log.info("Pull check (%s, %s): %s", why, tostring(ctx.role), #missing > 0 and table.concat(missing, ", ") or "all set")
     if #missing == 0 or ctx.now - lastPullWarning < 20 then return end   -- ready check + pull timer: one warning
     lastPullWarning = ctx.now
-    local text = ("|cffff5555%s: %s.|r %s."):format(why == "ready" and "Ready check" or "Pull timer",
+    local text = ("|cffff5555%s: %s.|r %s."):format(why == "ready" and L["Ready check"] or L["Pull timer"],
         table.concat(missing, ", "), (table.concat(fixes, "; "):gsub("^%l", string.upper)))
     Announce("final", text, true, 1, 0.3, 0.3)
     R.Refresh("pullCheck")
@@ -1024,66 +1026,67 @@ ns.On("START_PLAYER_COUNTDOWN", function() PullCheck("pull") end)
 function R.Snooze(key, seconds, label)
     R.snoozed[key] = GetTime() + seconds
     log.info("Snoozed %s for %ds", key, seconds)
-    ns.Print("%s snoozed for %d min. /syb unsnooze brings it back.", label or key, math.floor(seconds / 60))
+    ns.Print(L["%s snoozed for %d min. /syb unsnooze brings it back."], label or key, math.floor(seconds / 60))
     R.Refresh("snooze")
 end
 function R.Hide(key, label)
     R.hidden[key] = true
     log.info("Hidden until fixed: %s", key)
-    ns.Print("%s hidden until the buff is back. /syb unsnooze brings it back.", label or key)
+    ns.Print(L["%s hidden until the buff is back. /syb unsnooze brings it back."], label or key)
     R.Refresh("hide")
 end
 ns.Listen("UNSNOOZE", function()
     wipe(R.snoozed)
     wipe(R.hidden)
-    ns.Print("All snoozed and hidden reminders are back.")
+    ns.Print(L["All snoozed and hidden reminders are back."])
     R.Refresh("unsnooze")
 end)
 
 ---------------------------------------------------------------------------
 -- Status (/syb status)
 ---------------------------------------------------------------------------
+local STATE_NAMES = { soon = L["ending soon"], final = L["about to end"], missing = L["missing"], low = L["below 3 stacks"] }
 ns.Listen("STATUS", function()
     ns.Auras.Read("status")
     ns.Auras.ReadWeapons()
     local ctx = Context()
-    ns.Print("Status (%s, level %d%s%s%s):", ctx.class, ctx.level, ctx.resting and ", resting" or "",
-        ctx.mounted and ", mounted" or "", ns.Auras.readable and "" or (", buffs unreadable: " .. ns.Auras.why))
-    print(("  Your role for flask and oil: %s (%s)."):format(OwnRole(ctx)))
+    ns.Print(L["Status (%s, level %d%s%s%s):"], ctx.class, ctx.level, ctx.resting and L[", resting"] or "",
+        ctx.mounted and L[", mounted"] or "", ns.Auras.readable and "" or (L[", buffs unreadable: %s"]):format(ns.Auras.why))
+    print((L["  Your role for flask and oil: %s (%s)."]):format(OwnRole(ctx)))
     if ns.Yes(IsInGroup) then
-        print(("  Group buffs on who needs them: %s. %s."):format(ns.db.settings.partyBuffs ~= false and "on" or "off", ns.Roles.Describe()))
+        print((L["  Group buffs on who needs them: %s. %s."]):format(ns.db.settings.partyBuffs ~= false and L["on"] or L["off"], ns.Roles.Describe()))
     end
     for _, entry in ipairs(D.ENTRIES) do
         if EntryApplies(entry, ctx.class) then
             local enabled = R.Enabled(entry.key, entry.default)
             local line
             if not enabled then
-                line = "off"
+                line = L["off"]
             else
                 local rec, isPresent
                 if GroupMode(entry, ctx) then rec, isPresent = EvalGroup(entry, ctx)
                 else rec, isPresent = Eval[entry.kind](entry, ctx) end
                 if rec then
-                    line = rec.state .. (rec.unit and rec.unit ~= "player" and rec.who and (" on " .. rec.who) or "")
-                        .. (rec.count and rec.count > 1 and (" (+" .. (rec.count - 1) .. " more)") or "")
-                        .. (rec.remaining and (", " .. ns.Clock(rec.remaining) .. " left") or "")
+                    line = STATE_NAMES[rec.state] .. (rec.unit and rec.unit ~= "player" and rec.who and (" (%s)"):format(rec.who) or "")
+                        .. (rec.count and rec.count > 1 and (L[" (+%d more)"]):format(rec.count - 1) or "")
+                        .. (rec.remaining and (L[", %s left"]):format(ns.Clock(rec.remaining)) or "")
                         .. (rec.stacks and (", " .. rec.stacks .. "/3") or "")
-                        .. (Suppressed(entry, rec, ctx) and " (waiting: in town)" or "")
+                        .. (Suppressed(entry, rec, ctx) and L[" (waiting: in town)"] or "")
                 elseif isPresent then
-                    line = "active, fine"
+                    line = L["active, fine"]
                 elseif isPresent == nil then
-                    line = "not applicable (spell not known / no weapon / level cap / not in a raid)"
+                    line = L["not applicable (spell not known / no weapon / level cap / not in a raid)"]
                 else
-                    line = "missing, nothing to fix it with"
+                    line = L["missing, nothing to fix it with"]
                 end
             end
             print(("  %s: %s"):format(entry.label, line))
         end
     end
     local f = ns.Bags.foods[1]
-    print(("  Food in bags: %s"):format(f and ("%s x%d%s (%d Well Fed foods)"):format(f.name, f.count,
-        f.xp and " +XP" or "", #ns.Bags.foods) or "no Well Fed food"))
-    print(("  Asks: %d, snoozed: %d"):format(#R.asks, (function() local n = 0 for _ in pairs(R.snoozed) do n = n + 1 end return n end)()))
+    print((L["  Food in bags: %s"]):format(f and (L["%s x%d%s (%d Well Fed foods)"]):format(f.name, f.count,
+        f.xp and L[" +XP"] or "", #ns.Bags.foods) or L["no Well Fed food"]))
+    print((L["  Asks: %d, snoozed: %d"]):format(#R.asks, (function() local n = 0 for _ in pairs(R.snoozed) do n = n + 1 end return n end)()))
 end)
 
 ---------------------------------------------------------------------------

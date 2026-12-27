@@ -1,5 +1,6 @@
 -- Core: namespace, saved variables, event dispatch, internal messages, shared helpers, slash commands.
 local addonName, ns = ...
+local L = ns.L
 
 ns.name = addonName
 ns.title = "Stack Your Buffs"
@@ -35,8 +36,8 @@ local DB_DEFAULTS = {
         partyBuffs = true,       -- group buffs go to who needs them: Thorns on every tank, Intellect/Spirit on mana users
         askMode = "whisper",     -- whisper | party | off
         askCooldown = 60,        -- seconds between two requests for the same buff
-        askWhisper = "Hi! Could I get %s please? :)",
-        askParty = "Could someone buff me with %s please? :)",
+        askWhisper = L["Hi! Could I get %s please? :)"],
+        askParty = L["Could someone buff me with %s please? :)"],
         -- other buffs you get (camp, elixirs, world buffs...): default watch mode
         watchOthers = "chat",    -- off | chat | icon
         watchMinMinutes = 5,     -- only buffs lasting at least this long are watched
@@ -216,6 +217,14 @@ function ns.Short(s)
     return ("%d:%02d"):format(math.floor(s / 60), s % 60)
 end
 
+function ns.ClassName(token)
+    return (LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[token]) or token:sub(1, 1) .. token:sub(2):lower()
+end
+-- The first `count` letters of a name (accented letters are more than one byte).
+function ns.Cut(name, count)
+    return name:match("^" .. ("[%z\1-\127\194-\244][\128-\191]*"):rep(count)) or name
+end
+
 function ns.PlayerLevel() return ns.Num(ns.Read(UnitLevel, "player")) or 1 end
 function ns.MaxLevel()
     local cap = ns.Num(ns.Read(GetMaxPlayerLevel)) or 60
@@ -321,21 +330,21 @@ ns.On("PLAYER_REGEN_DISABLED", function() ns.Fire("COMBAT", true) end)
 -- Slash commands
 ---------------------------------------------------------------------------
 local HELP = {
-    "/syb - options window",
-    "/syb status - what is tracked right now and why",
-    "/syb trinket [1|2] - your trinkets; with 1 or 2, mark that one as having no stats (or not)",
-    "/syb test - show a preview of every reminder for 20 s",
-    "/syb move | lock - drag the reminder rows",
-    "/syb dragkey alt|ctrl|shift|off - hold it and drag any icon to move the rows (default alt)",
-    "/syb reset - put the rows back in their default place",
-    "/syb unsnooze - bring back snoozed and hidden reminders",
-    "/syb sound | bigtext | chat - toggle alerts",
-    "/syb bedroll <minutes> - bedroll early warning (final warning stays at 3 min)",
-    "/syb ask whisper|party|off - how buff requests are sent",
-    "/syb party on|off - group buffs on the members who need them (Thorns on every tank, Intellect on mana users)",
-    "/syb roles - who the addon thinks tanks, heals and deals damage, and why (worked out automatically)",
-    "/syb auras - list your current buffs (names, ids, time left)",
-    "/syb diag - check what this client supports",
+    L["/syb - options window"],
+    L["/syb status - what is tracked right now and why"],
+    L["/syb trinket [1|2] - your trinkets; with 1 or 2, mark that one as having no stats (or not)"],
+    L["/syb test - show a preview of every reminder for 20 s"],
+    L["/syb move | lock - drag the reminder rows"],
+    L["/syb dragkey alt|ctrl|shift|off - hold it and drag any icon to move the rows (default alt)"],
+    L["/syb reset - put the rows back in their default place"],
+    L["/syb unsnooze - bring back snoozed and hidden reminders"],
+    L["/syb sound | bigtext | chat - toggle alerts"],
+    L["/syb bedroll <minutes> - bedroll early warning (final warning stays at 3 min)"],
+    L["/syb ask whisper|party|off - how buff requests are sent"],
+    L["/syb party on|off - group buffs on the members who need them (Thorns on every tank, Intellect on mana users)"],
+    L["/syb roles - who the addon thinks tanks, heals and deals damage, and why (worked out automatically)"],
+    L["/syb auras - list your current buffs (names, ids, time left)"],
+    L["/syb diag - check what this client supports"],
     "/syb log [n] | log level <lvl> | log echo [on|off] | log clear",
 }
 
@@ -347,15 +356,15 @@ function ns.TrinketCommand(rest)
     if n == 1 or n == 2 then
         local slot = 12 + n
         local id = ns.Num(ns.Read(GetInventoryItemID, "player", slot))
-        if not id then ns.Print("Nothing in trinket slot %d.", n) return end
+        if not id then ns.Print(L["Nothing in trinket slot %d."], n) return end
         local noStats, known = R.NoStatTrinket(id)
         local name = R.TrinketName(id, known, slot)
         local listed = ns.Data.NO_STAT_TRINKETS[id] ~= nil
         -- flipping back to the built-in answer drops the mark instead of storing it
         local want = not noStats
         if want == listed then ns.db.settings.trinkets[id] = nil else ns.db.settings.trinkets[id] = want end
-        ns.Print(want and "%s now counts as a trinket with no stats: you'll be warned when you wear it in a raid."
-            or "%s now counts as a real trinket: no warning for it.", name)
+        ns.Print(want and L["%s now counts as a trinket with no stats: you'll be warned when you wear it in a raid."]
+            or L["%s now counts as a real trinket: no warning for it."], name)
         R.Refresh("trinketMark")
         return
     end
@@ -364,21 +373,23 @@ function ns.TrinketCommand(rest)
         if id then
             local noStats, known = R.NoStatTrinket(id)
             local mark = ns.db.settings.trinkets[id]
-            ns.Print("Trinket %d: %s%s%s.", i, R.TrinketName(id, known, 12 + i),
-                noStats and " |cffff5555(no stats: warned in raids)|r" or " (fine)",
-                mark ~= nil and " - your mark" or "")
+            ns.Print(L["Trinket %d: %s%s%s."], i, R.TrinketName(id, known, 12 + i),
+                noStats and L[" |cffff5555(no stats: warned in raids)|r"] or L[" (fine)"],
+                mark ~= nil and L[" - your mark"] or "")
         else
-            ns.Print("Trinket %d: empty.", i)
+            ns.Print(L["Trinket %d: empty."], i)
         end
     end
-    ns.Print("/syb trinket 1 or 2 marks that trinket as having no stats, or clears it.")
+    ns.Print(L["/syb trinket 1 or 2 marks that trinket as having no stats, or clears it."])
 end
 
 local function Toggle(key, label, rest)
     local s = ns.db.settings
     if rest == "on" then s[key] = true elseif rest == "off" then s[key] = false else s[key] = not s[key] end
-    ns.Print("%s: %s.", label, s[key] and "on" or "off")
+    ns.Print("%s: %s.", label, s[key] and L["on"] or L["off"])
 end
+
+local ASK_MODES = { whisper = L["whisper"], party = L["group chat"], off = L["off"] }
 
 SLASH_STACKYOURBUFFS1 = "/syb"
 SLASH_STACKYOURBUFFS2 = "/stackyourbuffs"
@@ -403,46 +414,46 @@ SlashCmdList.STACKYOURBUFFS = function(input)
             if key == "ALT" or key == "CTRL" or key == "SHIFT" or key == "OFF" then
                 ns.db.settings.dragKey = key
                 ns.Fire("LAYOUT")
-                ns.Print(key == "OFF" and "Dragging icons is off (/syb move still works)."
-                    or ("Hold %s and drag any icon to move the rows."):format(ns.Display.DRAG_KEYS[key].label))
+                ns.Print(key == "OFF" and L["Dragging icons is off (/syb move still works)."]
+                    or (L["Hold %s and drag any icon to move the rows."]):format(ns.Display.DRAG_KEYS[key].label))
             else
                 local cur = ns.Display.DragKey()
-                ns.Print("Drag key: %s. Use /syb dragkey alt|ctrl|shift|off.", cur and cur.label or "off")
+                ns.Print(L["Drag key: %s. Use /syb dragkey alt|ctrl|shift|off."], cur and cur.label or L["off"])
             end
         elseif cmd == "reset" then
             ns.db.settings.point = { "TOP", "TOP", 0, -150 }
             ns.db.settings.askPoint = nil
             ns.Fire("LAYOUT")
-            ns.Print("Reminder rows moved back to their default place.")
+            ns.Print(L["Reminder rows moved back to their default place."])
         elseif cmd == "unsnooze" then
             ns.Fire("UNSNOOZE")
         elseif cmd == "sound" then
-            Toggle("sound", "Sounds", rest)
+            Toggle("sound", L["Sounds"], rest)
         elseif cmd == "bigtext" then
-            Toggle("bigText", "Center-screen text", rest)
+            Toggle("bigText", L["Center-screen text"], rest)
         elseif cmd == "chat" then
-            Toggle("chat", "Chat lines", rest)
+            Toggle("chat", L["Chat lines"], rest)
         elseif cmd == "bedroll" then
             local n = tonumber(rest)
             if n and n >= ns.db.settings.bedrollFinal and n <= 60 then
                 ns.db.settings.bedrollLead = n
-                ns.Print("Bedroll early warning at %d min left (final warning at %d min).", n, ns.db.settings.bedrollFinal)
+                ns.Print(L["Bedroll early warning at %d min left (final warning at %d min)."], n, ns.db.settings.bedrollFinal)
                 ns.Fire("REEVALUATE", "setting")
             else
-                ns.Print("Usage: /syb bedroll <%d-60>. Now %d min.", ns.db.settings.bedrollFinal, ns.db.settings.bedrollLead)
+                ns.Print(L["Usage: /syb bedroll <%d-60>. Now %d min."], ns.db.settings.bedrollFinal, ns.db.settings.bedrollLead)
             end
         elseif cmd == "party" then
-            Toggle("partyBuffs", "Group buffs on the members who need them", rest)
+            Toggle("partyBuffs", L["Group buffs on the members who need them"], rest)
             ns.Rules.Refresh("partyBuffs")
         elseif cmd == "roles" or cmd == "tank" then
             ns.Print(ns.Roles.Describe())
         elseif cmd == "ask" then
             if rest == "whisper" or rest == "party" or rest == "off" then
                 ns.db.settings.askMode = rest
-                ns.Print("Buff requests: %s.", rest)
+                ns.Print(L["Buff requests: %s."], ASK_MODES[rest])
                 ns.Fire("REEVALUATE", "setting")
             else
-                ns.Print("Buff requests are sent by: %s. Use /syb ask whisper|party|off.", ns.db.settings.askMode)
+                ns.Print(L["Buff requests are sent by: %s. Use /syb ask whisper|party|off."], ASK_MODES[ns.db.settings.askMode])
             end
         elseif cmd == "trinket" or cmd == "trinkets" then
             ns.TrinketCommand(rest)
@@ -453,7 +464,7 @@ SlashCmdList.STACKYOURBUFFS = function(input)
         elseif cmd == "log" then
             ns.LogCommand(rest)
         else
-            ns.Print("Commands:")
+            ns.Print(L["Commands:"])
             for _, line in ipairs(HELP) do print("  " .. line) end
         end
     end)

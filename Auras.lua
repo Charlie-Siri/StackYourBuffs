@@ -3,6 +3,7 @@
 -- is kept and `readable` is false, so reminders freeze instead of turning into false alarms.
 local addonName, ns = ...
 local log = ns.Logger("Auras")
+local L = ns.L
 
 local A = {
     readable = false,  -- the last attempt could read auras
@@ -12,7 +13,7 @@ local A = {
     readAt = 0,        -- GetTime() of the last good read
     settleUntil = 0,   -- after a loading screen auras can read empty for a moment: no "lost" alerts until then
     weapon = {},       -- [16|17] = { equipped, isWeapon, has, expires, charges, enchantId, duration }
-    why = "not read yet",
+    why = L["not read yet"],
 }
 ns.Auras = A
 
@@ -42,11 +43,11 @@ local lastSignature
 -- Returns true when a fresh read was taken.
 function A.Read(reason)
     if ns.AurasSecret() then
-        A.readable, A.why = false, "the game hides buffs from addons here"
+        A.readable, A.why = false, L["the game hides buffs from addons here"]
         return false
     end
     if ns.InCombat() then
-        A.readable, A.why = false, "in combat"
+        A.readable, A.why = false, L["in combat"]
         return false
     end
     local list, byName, byId = {}, {}, {}
@@ -59,7 +60,7 @@ function A.Read(reason)
         end
         if not a then break end
         if a.secret then
-            A.readable, A.why = false, "aura data is secret here"
+            A.readable, A.why = false, L["aura data is secret here"]
             return false
         end
         list[#list + 1] = a
@@ -251,23 +252,23 @@ ns.Listen("DUMP_AURAS", function()
     A.Read("dump")
     A.ReadWeapons()
     if not A.readable then
-        ns.Print("Can't read buffs right now (%s). Showing the last good read from %s ago.", A.why,
+        ns.Print(L["Can't read buffs right now (%s). Showing the last good read from %s ago."], A.why,
             ns.Short(GetTime() - A.readAt))
     end
-    ns.Print("%d buffs:", #A.list)
+    ns.Print(L["%d buffs:"], #A.list)
     local now = GetTime()
     for _, a in ipairs(A.list) do
-        print(("  %s  id %s%s  %s  from %s"):format(a.name or "?", tostring(a.spellId),
+        print((L["  %s  id %s%s  %s  from %s"]):format(a.name or "?", tostring(a.spellId),
             a.count > 1 and ("  x" .. a.count) or "",
-            a.expires > 0 and (ns.Clock(a.expires - now) .. " of " .. ns.Clock(a.duration)) or "no duration",
+            a.expires > 0 and (L["%s of %s"]):format(ns.Clock(a.expires - now), ns.Clock(a.duration)) or L["no duration"],
             tostring(a.source)))
     end
     for _, slot in ipairs({ 16, 17 }) do
         local w = A.weapon[slot]
         if w and w.equipped then
-            print(("  Weapon %s: %s"):format(slot == 16 and "main hand" or "off hand",
-                w.has and (("enchant %s, %s left%s"):format(tostring(w.enchantId), ns.Clock(w.expires - now),
-                    w.charges > 0 and (", " .. w.charges .. " charges") or "")) or "no temporary enchant"))
+            print((slot == 16 and L["  Main hand: %s"] or L["  Off hand: %s"]):format(
+                w.has and ((L["enchant %s, %s left%s"]):format(tostring(w.enchantId), ns.Clock(w.expires - now),
+                    w.charges > 0 and (L[", %d charges"]):format(w.charges) or "")) or L["no temporary enchant"]))
         end
     end
 end)

@@ -13,6 +13,7 @@
 -- The top scorer tanks; anyone else scoring 70 or more tanks too (raids often have two or more tanks).
 local addonName, ns = ...
 local log = ns.Logger("Roles")
+local L = ns.L
 local D = ns.Data
 
 local Roles = { evidence = {} }   -- [guid] = { heals, tanked }
@@ -99,7 +100,7 @@ local function RoleFromTrees(class, points)
     local best, tab = -1, nil
     for t, p in pairs(points) do if p > best then best, tab = p, t end end
     if not tab or best <= 0 then return nil end
-    return roles[tab], ("%d points in tree %d"):format(best, tab)
+    return roles[tab], (L["%d points in tree %d"]):format(best, tab)
 end
 
 -- Specs. WoW Forever's talent window is retail's (Blizzard_PlayerSpells): no talent tabs (GetTalentTabInfo) and no
@@ -119,7 +120,7 @@ local function SpecRoleOf(specID, class)
         local ok, _, n, _, _, r = pcall(GetSpecializationInfoByID, specID)
         if ok then name, role = ns.Value(n), ns.Value(r) end
     end
-    local why = "spec " .. tostring(name or specID)
+    local why = (L["spec %s"]):format(tostring(name or specID))
     if class == "DRUID" and name and name:find("Feral") then return "FERAL", why end
     -- the client's own answer first (Forever may use its own spec ids), the retail table last
     if role ~= "TANK" and role ~= "HEALER" and role ~= "DAMAGER" then
@@ -140,7 +141,7 @@ local function OwnSpec()
     if not ok then return nil end
     id, name, role = ns.Num(id), ns.Value(name), ns.Value(role)
     local r, why = SpecRoleOf(id, ClassOf("player"))
-    if not r and (role == "TANK" or role == "HEALER" or role == "DAMAGER") then r, why = role, "spec " .. tostring(name) end
+    if not r and (role == "TANK" or role == "HEALER" or role == "DAMAGER") then r, why = role, (L["spec %s"]):format(tostring(name)) end
     return r, why, id, name
 end
 
@@ -204,9 +205,10 @@ local function OnInspectReady(_, guid)
     local role, why
     local specID = GetInspectSpecialization and ns.Num(ns.Read(GetInspectSpecialization, unit))
     if specID and specID > 0 then role, why = SpecRoleOf(specID, class) end
+    local spec = role ~= nil
     if not role and GetTalentTabInfo then role, why = RoleFromTrees(class, TreePoints(true)) end
     if not role then log.debug("Inspect of %s: spec %s, no role from it", tostring(Name(unit)), tostring(specID)) end
-    local entry = { name = Name(unit), class = class, role = role, why = why, shield = HasShield(unit), at = time(),
+    local entry = { name = Name(unit), class = class, role = role, why = why, spec = spec, shield = HasShield(unit), at = time(),
         level = ns.Num(ns.Read(UnitLevel, unit)) }
     Cache()[guid] = entry
     log.info("Inspected %s (%s): %s%s", tostring(entry.name), tostring(class), tostring(role or "no talents"),
@@ -293,14 +295,14 @@ end
 local function TalentRole(unit)
     if unit == "player" then
         local role, why = OwnSpec()
-        if role then return role, "your " .. why end
+        if role then return role, (L["your %s"]):format(why) end
         local r, why = RoleFromTrees(ClassOf("player"), TreePoints(false))
-        return r, why and ("your talents: " .. why)
+        return r, why and (L["your talents: %s"]):format(why)
     end
     local c = Cache()[GUID(unit) or ""]
     if c and c.role then
         local why = c.why or "?"
-        return c.role, why:find("^spec ") and why or ("talents: " .. why), c
+        return c.role, (c.spec or why:find("^spec ")) and why or L["talents: %s"]:format(why), c
     end
     return nil, nil, c
 end
@@ -314,21 +316,21 @@ local function Scores(unit)
     local function Tank(score, why) if score > s.tank then s.tank, s.tankWhy = score, why end end
     local function Heal(score, why) if score > s.healer then s.healer, s.healerWhy = score, why end end
     local assigned = UnitGroupRolesAssigned and ns.Read(UnitGroupRolesAssigned, unit)
-    if assigned == "TANK" then Tank(90, "the group's assigned role") end
-    if GetPartyAssignment and ns.Read(GetPartyAssignment, "MAINTANK", unit) then Tank(90, "marked Main Tank in the raid") end
-    if assigned == "HEALER" then Heal(90, "the group's assigned role") end
+    if assigned == "TANK" then Tank(90, L["the group's assigned role"]) end
+    if GetPartyAssignment and ns.Read(GetPartyAssignment, "MAINTANK", unit) then Tank(90, L["marked Main Tank in the raid"]) end
+    if assigned == "HEALER" then Heal(90, L["the group's assigned role"]) end
     local role, why, cached = TalentRole(unit)
     local form = HasTankAura(unit)
     if role == "TANK" then Tank(80, why) end
     if role == "HEALER" then Heal(80, why) end
     if role == "FERAL" then
-        if form or e.tanked >= 5 then Tank(78, why .. (form and ", in Bear Form" or ", holds aggro")) else Tank(50, why) end
+        if form or e.tanked >= 5 then Tank(78, why .. (form and L[", in Bear Form"] or L[", holds aggro"])) else Tank(50, why) end
     end
-    if form then Tank(75, "Bear Form, Righteous Fury or Defensive Stance") end
-    if e.tanked >= 8 then Tank(70, ("enemies were on them for %d s in recent fights"):format(math.floor(e.tanked))) end
-    if e.heals >= 3 then Heal(70, ("cast %d heals"):format(math.floor(e.heals))) end
+    if form then Tank(75, L["Bear Form, Righteous Fury or Defensive Stance"]) end
+    if e.tanked >= 8 then Tank(70, (L["enemies were on them for %d s in recent fights"]):format(math.floor(e.tanked))) end
+    if e.heals >= 3 then Heal(70, (L["cast %d heals"]):format(math.floor(e.heals))) end
     local shield = (unit == "player" and HasShield("player")) or (cached and cached.shield)
-    if shield and (class == "WARRIOR" or class == "PALADIN") then Tank(40, "a shield equipped") end
+    if shield and (class == "WARRIOR" or class == "PALADIN") then Tank(40, L["a shield equipped"]) end
     -- someone whose talents say damage/heal isn't the tank, whatever else is seen (a mage pulling aggro)
     if (role == "DAMAGER" or role == "HEALER") and s.tank < 80 then s.tank = math.min(s.tank, 20) end
     return s
@@ -355,7 +357,7 @@ function Roles.Assign()
         for _, u in ipairs(members) do if ClassOf(u) == "WARRIOR" then warriors[#warriors + 1] = u end end
         if #warriors == 1 then
             bestTank, bestScore = warriors[1], 30
-            scores[warriors[1]].tank, scores[warriors[1]].tankWhy = 30, "the only warrior in the group"
+            scores[warriors[1]].tank, scores[warriors[1]].tankWhy = 30, L["the only warrior in the group"]
         end
     end
     local tanks, isTank = {}, {}
@@ -374,10 +376,10 @@ function Roles.Assign()
         local s = scores[u]
         if isTank[u] then out[u] = { role = "TANK", why = s.tankWhy, score = s.tank }
         elseif s.healer >= 50 then out[u] = { role = "HEALER", why = s.healerWhy, score = s.healer }
-        elseif #healCapable == 1 and healCapable[1] == u and #members > 2 then out[u] = { role = "HEALER", why = "the only class here that can heal", score = 25 }
+        elseif #healCapable == 1 and healCapable[1] == u and #members > 2 then out[u] = { role = "HEALER", why = L["the only class here that can heal"], score = 25 }
         else out[u] = { role = "DAMAGER", why = nil, score = 0 } end
     end
-    if #members == 1 then out.player = { role = "TANK", why = "solo", score = 100 }; bestTank = "player"; tanks = { "player" } end
+    if #members == 1 then out.player = { role = "TANK", why = L["solo"], score = 100 }; bestTank = "player"; tanks = { "player" } end
     return out, bestTank, tanks
 end
 
@@ -426,17 +428,17 @@ end
 -- Lines for /syb status, /syb roles and the options window.
 function Roles.Describe()
     local members = Roles.Members()
-    if #members == 1 then return "Solo: you are your own tank" end
+    if #members == 1 then return L["Solo: you are your own tank"] end
     local roles = Roles.Assign()
     local parts, unknown = {}, 0
     for _, u in ipairs(members) do
         local r = roles[u]
-        local label = r.role == "TANK" and "tank" or r.role == "HEALER" and "healer" or "damage"
+        local label = r.role == "TANK" and L["tank"] or r.role == "HEALER" and L["healer"] or L["damage"]
         parts[#parts + 1] = ("%s %s%s"):format(tostring(Name(u)), label, r.why and (" (" .. r.why .. ")") or "")
         if u ~= "player" and NeedsInspect(u) then unknown = unknown + 1 end
     end
-    local text = "Roles: " .. table.concat(parts, "; ")
-    if unknown > 0 then text = text .. (" (%d not inspected yet; it keeps trying when they're in range)"):format(unknown) end
+    local text = (L["Roles: %s"]):format(table.concat(parts, "; "))
+    if unknown > 0 then text = text .. (L[" (%d not inspected yet; it keeps trying when they're in range)"]):format(unknown) end
     return text
 end
 

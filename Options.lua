@@ -2,6 +2,7 @@
 -- alerts, party and look settings are account-wide.
 local addonName, ns = ...
 local log = ns.Logger("Options")
+local L = ns.L
 local D = ns.Data
 
 local W, ROW = 460, 24
@@ -177,8 +178,8 @@ end
 ---------------------------------------------------------------------------
 -- Content
 ---------------------------------------------------------------------------
-local MODES = { { value = "off", text = "Off" }, { value = "chat", text = "Chat: ending + fell off" },
-    { value = "icon", text = "Icon + chat" } }
+local MODES = { { value = L["off"], text = L["Off"] }, { value = "chat", text = L["Chat: ending + fell off"] },
+    { value = "icon", text = L["Icon + chat"] } }
 
 function Rebuild()
     Reset()
@@ -186,7 +187,7 @@ function Rebuild()
     local class = ns.PlayerClass()
     local R = ns.Rules
 
-    Header(("Reminders for this character (%s)"):format(class:sub(1, 1) .. class:sub(2):lower()))
+    Header((L["Reminders for this character (%s)"]):format(ns.ClassName(class)))
     for _, entry in ipairs(D.ENTRIES) do
         if R.EntryApplies(entry, class) then
             local label = entry.label
@@ -194,20 +195,20 @@ function Rebuild()
             if entry.options then
                 known = false
                 for _, sp in ipairs(entry.options) do if sp.known then known = true end end
-                if not known then label = label .. " |cff808080(not learned yet)|r" end
+                if not known then label = label .. L[" |cff808080(not learned yet)|r"] end
             end
             local tip
             if entry.kind == "food" then
-                tip = "Warns before Well Fed runs out, and tells you when you have Well Fed food in your bags but aren't Well Fed. Nutritious food gives +5% kill XP. Waits until you leave town (see Warnings)."
+                tip = L["Warns before Well Fed runs out, and tells you when you have Well Fed food in your bags but aren't Well Fed. Nutritious food gives +5% kill XP. Waits until you leave town (see Warnings)."]
             elseif entry.kind == "bedroll" then
-                tip = "Cozy Sleeping Bag: early warning, then a final warning (sound + center text) before Well-Rested runs out, and a reminder below 3/3 stacks when the bag is ready. One minute on the bag before it ends gives a fresh 2 h."
+                tip = L["Cozy Sleeping Bag: early warning, then a final warning (sound + center text) before Well-Rested runs out, and a reminder below 3/3 stacks when the bag is ready. One minute on the bag before it ends gives a fresh 2 h."]
             elseif entry.kind == "itembuff" then
-                tip = ("While the %s is in your bags: a USE icon when its buff (%s) is missing, and the usual warnings before it runs out. Not in inns and cities."):format(
+                tip = (L["While the %s is in your bags: a USE icon when its buff (%s) is missing, and the usual warnings before it runs out. Not in inns and cities."]):format(
                     entry.label, entry.also and entry.also[1] and (entry.also[1].localName or entry.also[1].name) or "?")
             elseif entry.kind == "trinket" then
-                tip = "Inside raids only: a SWAP icon and one loud warning when you're wearing a trinket that gives no stats (Argent Dawn Commission, Carrot on a Stick, Lookie's Spyglass), when you enter the raid or put it on there, and again at the ready check or pull timer. /syb trinket marks other trinkets."
+                tip = L["Inside raids only: a SWAP icon and one loud warning when you're wearing a trinket that gives no stats (Argent Dawn Commission, for example), when you enter the raid or put it on there, and again at the ready check or pull timer. /syb trinket marks other trinkets."]
             elseif entry.kind == "flask" then
-                tip = "Inside raids only: a DRINK icon when no flask is on you (the best one in your bags for your role: Distilled Wisdom for healers, Supreme Power for casters, Titans for the rest), NO FLASK when you have none, and warnings before it runs out. A ready check or pull timer with no flask or no weapon oil on you gets a loud warning."
+                tip = L["Inside raids only: a DRINK icon when no flask is on you (the best one in your bags for your role: Distilled Wisdom for healers, Supreme Power for casters, Titans for the rest), NO FLASK when you have none, and warnings before it runs out. A ready check or pull timer with no flask or no weapon oil on you gets a loud warning."]
             end
             Check(label, function() return R.Enabled(entry.key, entry.default) end,
                 function(v) c.families[entry.key] = v end, 0, tip)
@@ -217,56 +218,56 @@ function Rebuild()
                     if sp.known and not sp.travel then choices[#choices + 1] = { value = sp.name, text = sp.localName or sp.name } end
                 end
                 if #choices > 1 then
-                    Cycle("Click casts:", choices, function()
+                    Cycle(L["Click casts:"], choices, function()
                         local p = R.Preferred(entry)
                         return p and p.name
                     end, function(v) c.prefer[entry.key] = v end, 30)
-                    Note("(it also switches to whatever you cast yourself)", 36)
+                    Note(L["(it also switches to whatever you cast yourself)"], 36)
                 end
             end
         end
     end
 
-    Header("Warnings")
-    Stepper("Bedroll early warning", function() return s.bedrollLead end, function(v) s.bedrollLead = v end,
+    Header(L["Warnings"])
+    Stepper(L["Bedroll early warning"], function() return s.bedrollLead end, function(v) s.bedrollLead = v end,
         function() return math.max(3, s.bedrollFinal) end, function() return 60 end, 1, " min")
-    Stepper("Bedroll final warning", function() return s.bedrollFinal end, function(v) s.bedrollFinal = v end,
+    Stepper(L["Bedroll final warning"], function() return s.bedrollFinal end, function(v) s.bedrollFinal = v end,
         function() return 3 end, function() return math.min(30, s.bedrollLead) end, 1, " min")
-    Stepper("Well Fed early warning", function() return s.foodLead end, function(v) s.foodLead = v end,
+    Stepper(L["Well Fed early warning"], function() return s.foodLead end, function(v) s.foodLead = v end,
         function() return math.max(1, s.foodFinal) end, function() return 10 end, 1, " min")
-    Stepper("Class buff early warning", function() return s.buffLead end, function(v) s.buffLead = v end,
+    Stepper(L["Class buff early warning"], function() return s.buffLead end, function(v) s.buffLead = v end,
         function() return math.max(1, s.buffFinal) end, function() return 15 end, 1, " min")
-    Note("Early warning: the icon appears quietly with a timer. Final warning: a sound and a chat line (and center-screen text for the bedroll and food). Class buffs warn at most in the last 25% of their duration.")
-    Check("Sounds", function() return s.sound end, function(v) s.sound = v end)
-    Check("Center-screen text for important warnings", function() return s.bigText end, function(v) s.bigText = v end)
-    Check("Chat lines", function() return s.chat end, function(v) s.chat = v end)
-    Check("Food and bedroll reminders wait until you leave town", function() return s.hideXPInTowns end,
+    Note(L["Early warning: the icon appears quietly with a timer. Final warning: a sound and a chat line (and center-screen text for the bedroll and food). Class buffs warn at most in the last 25% of their duration."])
+    Check(L["Sounds"], function() return s.sound end, function(v) s.sound = v end)
+    Check(L["Center-screen text for important warnings"], function() return s.bigText end, function(v) s.bigText = v end)
+    Check(L["Chat lines"], function() return s.chat end, function(v) s.chat = v end)
+    Check(L["Food and bedroll reminders wait until you leave town"], function() return s.hideXPInTowns end,
         function(v) s.hideXPInTowns = v end, 0,
-        "In inns and cities you aren't earning XP, so eating there wastes Well Fed. The bedroll's final warning still shows.")
-    Check("Short buffs (under 10 min) don't nag in town", function() return s.hideShortInTowns end,
+        L["In inns and cities you aren't earning XP, so eating there wastes Well Fed. The bedroll's final warning still shows."])
+    Check(L["Short buffs (under 10 min) don't nag in town"], function() return s.hideShortInTowns end,
         function(v) s.hideShortInTowns = v end)
-    Check("Well Fed reminders at the level cap", function() return s.foodAtMaxLevel end,
+    Check(L["Well Fed reminders at the level cap"], function() return s.foodAtMaxLevel end,
         function(v) s.foodAtMaxLevel = v end)
-    Check("Show the food icon even with no Well Fed food in bags", function() return s.noFoodWarning end,
+    Check(L["Show the food icon even with no Well Fed food in bags"], function() return s.noFoodWarning end,
         function(v) s.noFoodWarning = v end)
 
-    Header("Party: your group buffs")
-    Check("Cast group buffs on the members who need them", function() return s.partyBuffs ~= false end,
+    Header(L["Party: your group buffs"])
+    Check(L["Cast group buffs on the members who need them"], function() return s.partyBuffs ~= false end,
         function(v) s.partyBuffs = v; R.Refresh("partyBuffs") end, 0,
-        "In a group: Thorns goes to every tank; Arcane Intellect and Divine Spirit to mana users; Mark of the Wild and Fortitude to everyone. You only get a reminder for yourself if you need the buff too.")
+        L["In a group: Thorns goes to every tank; Arcane Intellect and Divine Spirit to mana users; Mark of the Wild and Fortitude to everyone. You only get a reminder for yourself if you need the buff too."])
     Note(ns.Roles.Describe() .. ".", 6)
 
-    Header("Party: ask for buffs")
-    Cycle("Ask by:", { { value = "whisper", text = "Whisper the player" }, { value = "party", text = "Group chat" },
-        { value = "off", text = "Off (no ask row)" } }, function() return s.askMode end, function(v) s.askMode = v end)
+    Header(L["Party: ask for buffs"])
+    Cycle(L["Ask by:"], { { value = "whisper", text = L["Whisper the player"] }, { value = "party", text = L["Group chat"] },
+        { value = L["off"], text = L["Off (no ask row)"] } }, function() return s.askMode end, function(v) s.askMode = v end)
     for _, def in ipairs(D.ASK) do
         local entry = D.byKey[def.entry]
         if entry and def.provider ~= class then
             local name = entry.options[1].localName or entry.options[1].name
-            if def.blessing then name = "Paladin blessing" end
-            Check(("%s (from a %s)"):format(name, def.provider:sub(1, 1) .. def.provider:sub(2):lower()),
+            if def.blessing then name = L["Paladin blessing"] end
+            Check((L["%s (from a %s)"]):format(name, ns.ClassName(def.provider)),
                 function() return R.Enabled(def.key, def.default) end, function(v) c.families[def.key] = v end, 0,
-                def.manaOnly and "Only offered to classes that use mana." or nil)
+                def.manaOnly and L["Only offered to classes that use mana."] or nil)
         end
     end
     if class ~= "PALADIN" then
@@ -274,17 +275,17 @@ function Rebuild()
         for _, sp in ipairs(D.byKey.PALADIN_BLESSING.options) do
             blessings[#blessings + 1] = { value = sp.name, text = sp.localName or sp.name }
         end
-        Cycle("Blessing to ask for:", blessings, function() return c.prefer.ASK_BLESSING or D.BLESSING_FOR[class] end,
+        Cycle(L["Blessing to ask for:"], blessings, function() return c.prefer.ASK_BLESSING or D.BLESSING_FOR[class] end,
             function(v) c.prefer.ASK_BLESSING = v end)
     end
 
-    Header("Other long buffs (camp, elixirs, world buffs...)")
-    Cycle("New ones default to:", MODES, function() return s.watchOthers end, function(v) s.watchOthers = v end)
+    Header(L["Other long buffs (camp, elixirs, world buffs...)"])
+    Cycle(L["New ones default to:"], MODES, function() return s.watchOthers end, function(v) s.watchOthers = v end)
     local names = {}
     for name in pairs(c.seen) do names[#names + 1] = name end
     table.sort(names)
     if #names == 0 then
-        Note("None seen yet. Every buff lasting 5+ min that isn't covered above shows up here once you've had it.")
+        Note(L["None seen yet. Every buff lasting 5+ min that isn't covered above shows up here once you've had it."])
     end
     for _, name in ipairs(names) do
         local seen = c.seen[name]
@@ -292,14 +293,14 @@ function Rebuild()
         Cycle("    " .. name, MODES, function() return R.WatchMode(name) end, function(v) c.watch[name] = v end, 6)
     end
 
-    Header("Look")
-    Stepper("Icon size", function() return s.iconSize end, function(v) s.iconSize = v ns.Fire("LAYOUT") end,
+    Header(L["Look"])
+    Stepper(L["Icon size"], function() return s.iconSize end, function(v) s.iconSize = v ns.Fire("LAYOUT") end,
         function() return 24 end, function() return 64 end, 4, " px")
-    Stepper("Scale", function() return s.scale end, function(v) s.scale = math.floor(v * 10 + 0.5) / 10 ns.Fire("LAYOUT") end,
+    Stepper(L["Scale"], function() return s.scale end, function(v) s.scale = math.floor(v * 10 + 0.5) / 10 ns.Fire("LAYOUT") end,
         function() return 0.5 end, function() return 2 end, 0.1, "")
-    Cycle("Move rows with:", {
-        { value = "ALT", text = "Alt + drag an icon" }, { value = "CTRL", text = "Ctrl + drag an icon" },
-        { value = "SHIFT", text = "Shift + drag an icon" }, { value = "OFF", text = "Off (Move rows button only)" },
+    Cycle(L["Move rows with:"], {
+        { value = "ALT", text = L["Alt + drag an icon"] }, { value = "CTRL", text = L["Ctrl + drag an icon"] },
+        { value = "SHIFT", text = L["Shift + drag an icon"] }, { value = "OFF", text = L["Off (Move rows button only)"] },
     }, function() return s.dragKey end, function(v) s.dragKey = v ns.Fire("LAYOUT") end)
 
     content:SetHeight(-y + 20)
@@ -314,19 +315,19 @@ local function Bottom(text, x, onClick)
     b:SetScript("OnClick", function() ns.SafeCall("optionBottom", onClick) end)
     return b
 end
-local moveBtn = Bottom("Move rows", 18, function()
+local moveBtn = Bottom(L["Move rows"], 18, function()
     ns.Fire("SET_LOCKED", not ns.db.settings.locked)
 end)
-Bottom("Preview", 162, function() ns.Fire("TEST") end)
-Bottom("Unsnooze all", 306, function() ns.Fire("UNSNOOZE") end)
+Bottom(L["Preview"], 162, function() ns.Fire("TEST") end)
+Bottom(L["Unsnooze all"], 306, function() ns.Fire("UNSNOOZE") end)
 
 frame:SetScript("OnShow", function()
     ns.SafeCall("optionsShow", function()
         Rebuild()
-        moveBtn:SetText(ns.db.settings.locked and "Move rows" or "Lock rows")
+        moveBtn:SetText(ns.db.settings.locked and L["Move rows"] or L["Lock rows"])
     end)
 end)
-ns.Listen("ASK_LOCKED", function(locked) moveBtn:SetText(locked and "Move rows" or "Lock rows") end)
+ns.Listen("ASK_LOCKED", function(locked) moveBtn:SetText(locked and L["Move rows"] or L["Lock rows"]) end)
 
 ns.Listen("TOGGLE_OPTIONS", function()
     if frame:IsShown() then frame:Hide() else frame:Show() end
@@ -353,9 +354,9 @@ ns.Listen("DIAG", function()
     for _, api in ipairs(apis) do
         if has(api) then yes[#yes + 1] = api else no[#no + 1] = api end
     end
-    ns.Print("Diagnostics:")
-    print("  missing APIs: " .. (#no > 0 and table.concat(no, ", ") or "none"))
-    print(("  auras secret now: %s, in combat: %s, last read: %s (%s ago), %d buffs"):format(
+    ns.Print(L["Diagnostics:"])
+    print((L["  missing APIs: %s"]):format(#no > 0 and table.concat(no, ", ") or L["none"]))
+    print((L["  auras secret now: %s, in combat: %s, last read: %s (%s ago), %d buffs"]):format(
         tostring(ns.AurasSecret()), tostring(ns.InCombat()), tostring(ns.Auras.why),
         ns.Short(GetTime() - ns.Auras.readAt), #ns.Auras.list))
     local known = {}
@@ -364,8 +365,8 @@ ns.Listen("DIAG", function()
             if sp.known then known[#known + 1] = ("%s=%d"):format(sp.localName or sp.name, sp.castId) end
         end
     end
-    print("  known buff spells: " .. (#known > 0 and table.concat(known, ", ") or "none"))
-    print(("  Well Fed name: %s, bedroll buff name: %s, bags: %d Well Fed foods, %d items still loading"):format(
+    print((L["  known buff spells: %s"]):format(#known > 0 and table.concat(known, ", ") or L["none"]))
+    print((L["  Well Fed name: %s, bedroll buff name: %s, bags: %d Well Fed foods, %d items still loading"]):format(
         tostring(D.WELL_FED.localName), tostring(D.BEDROLL.localName), #ns.Bags.foods, ns.Bags.pending))
     log.info("Diag: missing APIs [%s]; known [%s]", table.concat(no, ", "), table.concat(known, ", "))
 end)

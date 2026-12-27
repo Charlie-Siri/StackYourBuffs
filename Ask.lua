@@ -3,13 +3,13 @@
 -- (or ask in party chat, /syb ask party). Each buff can be asked for once per askCooldown seconds.
 local addonName, ns = ...
 local log = ns.Logger("Ask")
+local L = ns.L
 
 local Ask = { buttons = {}, askedAt = {} }
 ns.Ask = Ask
 
 local POOL = 6
 local GAP = 6
-local CLASS_NAMES = { PRIEST = "Priest", DRUID = "Druid", MAGE = "Mage", PALADIN = "Paladin" }
 
 local row = CreateFrame("Frame", "StackYourBuffsAskRow", UIParent)
 row:SetSize(1, 1)
@@ -18,14 +18,14 @@ row:Hide()
 
 local title = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 title:SetPoint("RIGHT", row, "LEFT", -6, 0)
-title:SetText("Ask:")
+title:SetText(L["Ask:"])
 
 local function Send(ask)
     local s = ns.db.settings
     local now = GetTime()
     local last = Ask.askedAt[ask.key]
     if last and now - last < s.askCooldown then
-        ns.Print("You asked for %s %d s ago; wait a little.", ask.spell, math.floor(now - last))
+        ns.Print(L["You asked for %s %d s ago; wait a little."], ask.spell, math.floor(now - last))
         return
     end
     local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
@@ -41,7 +41,7 @@ local function Send(ask)
         log.info("Asked %s for %s (%s)", tostring(ask.target), ask.spell, s.askMode)
     else
         log.error("Sending the request failed: %s", tostring(err))
-        ns.Print("Couldn't send the request: %s", tostring(err))
+        ns.Print(L["Couldn't send the request: %s"], tostring(err))
     end
     Ask.Repaint()
 end
@@ -51,21 +51,21 @@ local function ShowTooltip(b)
     if not ask or not GameTooltip then return end
     GameTooltip:SetOwner(b, "ANCHOR_BOTTOM")
     GameTooltip:AddLine(ask.spell, 1, 0.82, 0)
-    GameTooltip:AddLine(ask.remaining and ("Yours ends in %s."):format(ns.Clock(ask.remaining)) or "You don't have it.",
+    GameTooltip:AddLine(ask.remaining and (L["Yours ends in %s."]):format(ns.Clock(ask.remaining)) or L["You don't have it."],
         1, 1, 1)
-    local who = ("%s (%s %d)"):format(tostring(ask.who), CLASS_NAMES[ask.def.provider] or ask.def.provider, ask.level)
+    local who = ("%s (%s %d)"):format(tostring(ask.who), ns.ClassName(ask.def.provider), ask.level)
     if ns.db.settings.askMode == "party" then
-        GameTooltip:AddLine(("Click: ask in group chat. %s can cast it."):format(who), 0.2, 1, 0.2, true)
+        GameTooltip:AddLine((L["Click: ask in group chat. %s can cast it."]):format(who), 0.2, 1, 0.2, true)
     else
-        GameTooltip:AddLine(("Click: whisper %s to ask for it."):format(who), 0.2, 1, 0.2, true)
+        GameTooltip:AddLine((L["Click: whisper %s to ask for it."]):format(who), 0.2, 1, 0.2, true)
     end
-    if not ask.inRange then GameTooltip:AddLine("They're out of range right now.", 1, 0.5, 0.2) end
-    if ask.def.note then GameTooltip:AddLine("Note: " .. ask.def.note .. ".", 0.7, 0.7, 0.7, true) end
+    if not ask.inRange then GameTooltip:AddLine(L["They're out of range right now."], 1, 0.5, 0.2) end
+    if ask.def.note then GameTooltip:AddLine((L["Note: %s."]):format(ask.def.note), 0.7, 0.7, 0.7, true) end
     local last = Ask.askedAt[ask.key]
-    if last then GameTooltip:AddLine(("Asked %s ago."):format(ns.Clock(GetTime() - last)), 0.7, 0.7, 0.7) end
-    GameTooltip:AddLine("Right-click: don't offer this buff for 30 min.", 0.6, 0.6, 0.6, true)
+    if last then GameTooltip:AddLine((L["Asked %s ago."]):format(ns.Clock(GetTime() - last)), 0.7, 0.7, 0.7) end
+    GameTooltip:AddLine(L["Right-click: don't offer this buff for 30 min."], 0.6, 0.6, 0.6, true)
     local dragKey = ns.Display.DragKey()
-    if dragKey then GameTooltip:AddLine(dragKey.label .. "+drag: move the rows.", 0.6, 0.6, 0.6, true) end
+    if dragKey then GameTooltip:AddLine((L["%s+drag: move the rows."]):format(dragKey.label), 0.6, 0.6, 0.6, true) end
     GameTooltip:Show()
 end
 
@@ -127,7 +127,7 @@ function Ask.Repaint()
             local cooling = last and now - last < ns.db.settings.askCooldown
             b.icon:SetDesaturated(cooling or not ask.inRange)
             b:SetAlpha((cooling or not ask.inRange) and 0.6 or 1)
-            b.text:SetText(cooling and "asked" or (ask.who and ask.who:sub(1, 8)) or "")
+            b.text:SetText(cooling and L["asked"] or (ask.who and ns.Cut(ask.who, 8)) or "")
         end
     end
 end

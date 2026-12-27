@@ -134,3 +134,13 @@ Tested only under a mocked API (luajit). Still to check in game:
 2026-12-13 (0.5.0): a warning for a trinket with no stats in raids. Koda has the Argent Dawn Commission on as trinket 1 (Syndicator's saved gear: Argent Dawn Commission + Serenity Field; the log shows it put on at 06:06 today). New **No-stat trinket (in raids)** reminder: a SWAP icon and one loud warning when you enter a raid (or put the trinket on there), and the trinket is named in the ready check / pull timer warning. The list is short on purpose (Argent Dawn Commission 12846, Carrot on a Stick 11122, Lookie's Spyglass 273298), because on-use-only raid trinkets have no passive stats either; `/syb trinket 1|2` adds or removes one. The trinket is read from your gear, so the warning also comes while the game hides buffs (and the ready check warning now names the trinket even then, instead of saying nothing). Tested in the addon sandbox (new use case `StackYourBuffs/no-stat-trinket`: no warning in Orgrimmar, the warning once on entering Hyjal Summit, the SWAP tooltip, the ready check line, the icon gone after swapping, a Carrot on a Stick caught with buffs hidden, `/syb trinket 2`, nothing back in town; the other 9 use cases still pass). To check in game: zone into the raid with the Commission on.
 
 2026-12-21 (0.5.1): the center-screen warnings have their own frame. They used the game's raid warning frame, which tainted it: boss messages shown there afterwards failed with "attempt to perform arithmetic on a secret number value (execution tainted by 'StackYourBuffs')". They now show just below that frame, two at most, and fade after 6 s. Tested in the addon sandbox (`StackYourBuffs/no-stat-trinket` checks that the warning shows, fades and never calls the raid warning frame; the other use cases still pass). To check in game: no `RaidWarning.lua` errors in the next raid.
+
+## Languages
+
+English, Spanish (Spain and Latin America) and Brazilian Portuguese, picked from the game's own language. Terms follow Blizzard's official translations. Slash commands stay the same in every language, and log lines are in English.
+
+To add or fix one, edit the files in `Locales/`: each line is the English text and its translation, and anything missing shows in English.
+
+## License
+
+MIT No Attribution (see [LICENSE](LICENSE)): use it, change it, share it, sell it. No credit needed.

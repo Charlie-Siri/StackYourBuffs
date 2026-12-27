@@ -33,6 +33,15 @@ local function TooltipText(itemID)
     return table.concat(parts, "\n"):lower()
 end
 
+-- Food tooltips in the client's language: English, Spanish and Portuguese.
+local WELL_FED = { "well fed", "bien alimentad", "alimentarás bien", "bem alimentad" }
+local EATING = { "eat", "seated", "sentad", "comes", "comiendo", "comendo" }
+local XP = { "experience", "experiencia", "experiência", " xp" }
+local function HasAny(text, words)
+    for _, word in ipairs(words) do if text:find(word, 1, true) then return true end end
+    return false
+end
+
 -- Is this item a Well Fed food? nil = can't tell yet (item data not loaded).
 local function FoodInfo(itemID)
     local known = foodInfo[itemID]
@@ -40,14 +49,11 @@ local function FoodInfo(itemID)
     local text = TooltipText(itemID)
     if not text then return nil end
     local wellFed = (ns.Data.WELL_FED.localName or "Well Fed"):lower()
-    local info = {
-        wellFed = text:find(wellFed, 1, true) ~= nil or text:find("well fed", 1, true) ~= nil,
-        xp = text:find("experience", 1, true) ~= nil or text:find(" xp", 1, true) ~= nil,
-    }
+    local info = { wellFed = text:find(wellFed, 1, true) ~= nil or HasAny(text, WELL_FED), xp = HasAny(text, XP) }
     -- only food items (eaten while seated) can be "Well Fed food"; a tooltip mentioning Well Fed on a quest item isn't
-    info.wellFed = info.wellFed and (text:find("eat", 1, true) ~= nil or text:find("seated", 1, true) ~= nil)
+    info.wellFed = info.wellFed and HasAny(text, EATING)
     -- a tooltip without its "Use:" line may still be loading: don't remember a "no" from it
-    if info.wellFed or text:find("use:", 1, true) then foodInfo[itemID] = info end
+    if info.wellFed or text:find((ITEM_SPELL_TRIGGER_ONUSE or "Use:"):lower(), 1, true) then foodInfo[itemID] = info end
     if info.wellFed then
         log.debug("Item %d is Well Fed food%s", itemID, info.xp and " with an XP bonus" or "")
     end
@@ -117,13 +123,24 @@ end
 
 function B.Count(itemID) return B.counts[itemID] or 0 end
 
--- Best item in the bags whose name contains one of `patterns` (earlier pattern = preferred), usable at your level.
+local idSets = {}
+for name, ids in pairs(ns.Data.ITEM_IDS) do
+    idSets[name] = {}
+    for _, id in ipairs(ids) do idSets[name][id] = true end
+end
+-- Is this item an oil, stone or poison of that kind (D.ITEM_IDS)? By its English name too, for ids not listed there.
+function B.IsKind(itemID, kind)
+    local name = B.names[itemID]
+    return idSets[kind] ~= nil and idSets[kind][itemID] == true or name ~= nil and name:find(kind, 1, true) ~= nil
+end
+
+-- Best item in the bags of one of these kinds (earlier = preferred), usable at your level.
 function B.FindByName(patterns)
     local level = ns.PlayerLevel()
     for _, pattern in ipairs(patterns) do
         local best, bestLevel
-        for itemID, name in pairs(B.names) do
-            if name:find(pattern, 1, true) then
+        for itemID in pairs(B.names) do
+            if B.IsKind(itemID, pattern) then
                 local _, _, _, _, minLevel = GetItemInfo(itemID)
                 minLevel = minLevel or 0
                 if minLevel <= level and (not best or minLevel > bestLevel) then best, bestLevel = itemID, minLevel end

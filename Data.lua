@@ -4,6 +4,7 @@
 -- every rank (and the group versions in `also`) counts.
 local addonName, ns = ...
 
+local L = ns.L
 local D = {}
 ns.Data = D
 
@@ -238,6 +239,21 @@ D.NO_STAT_TRINKETS = {
     [273298] = { name = "Lookie's Spyglass", what = "a spyglass to look far away" },   -- new in Forever
 }
 
+-- Item ids of the oils, stones and poisons above (every rank): their names differ in every client language.
+D.ITEM_IDS = {
+    ["Mana Oil"] = { 20745, 20747, 20748 },
+    ["Wizard Oil"] = { 20744, 20746, 20749, 20750, 23123, 287979 },
+    ["Shadow Oil"] = { 3824 },
+    ["Frost Oil"] = { 3829 },
+    ["Sharpening Stone"] = { 2862, 2863, 2871, 7964, 12404, 18262, 23122, 211845, 287978, 287980 },
+    ["Weightstone"] = { 3239, 3240, 3241, 7965, 12643 },
+    ["Instant Poison"] = { 6947, 6949, 6950, 8926, 8927, 8928 },
+    ["Deadly Poison"] = { 2892, 2893, 8984, 8985, 20844 },
+    ["Wound Poison"] = { 10918, 10920, 10921, 10922 },
+    ["Crippling Poison"] = { 3775, 3776 },
+    ["Mind-numbing Poison"] = { 5237, 6951, 9186 },
+}
+
 D.CASTER_CLASSES = { MAGE = true, PRIEST = true, WARLOCK = true, DRUID = true }
 -- Weapon subclass (GetItemInfoInstant) -> which stone fits. Others (fist weapons...) try both.
 D.SHARP_WEAPONS = { [0] = true, [1] = true, [6] = true, [7] = true, [8] = true, [15] = true }   -- axes, polearms, swords, daggers
@@ -245,6 +261,22 @@ D.BLUNT_WEAPONS = { [4] = true, [5] = true, [10] = true }                       
 D.NO_BUFF_WEAPONS = { [19] = true, [20] = true }                                            -- wands, fishing poles
 
 D.MANA_CLASSES = { MAGE = true, PRIEST = true, WARLOCK = true, DRUID = true, SHAMAN = true, PALADIN = true, HUNTER = true }
+
+local function Translate(list, ...)
+    for _, t in pairs(list) do
+        for _, field in ipairs({ ... }) do if t[field] then t[field] = L[t[field]] end end
+    end
+end
+for _, entry in ipairs(D.ENTRIES) do
+    local first = entry.options and entry.options[1]
+    if first and first.name == entry.label then entry.labelSpell = first end   -- named by the client in D.Resolve
+end
+Translate(D.ENTRIES, "label", "action", "verb")
+Translate(D.ASK, "note")
+Translate(D.FLASKS, "name", "what")
+Translate(D.NO_STAT_TRINKETS, "name", "what")
+Translate({ D.HEALER_OIL }, "name", "what")
+for role, text in pairs(D.ROLE_TEXT) do D.ROLE_TEXT[role] = L[text] end
 
 ---------------------------------------------------------------------------
 -- Name resolution
@@ -290,6 +322,7 @@ function D.Resolve()
                 count = count + 1
             end
         end
+        if entry.labelSpell then entry.label = entry.labelSpell.localName end
     end
     ResolveSpell(D.WELL_FED)
     ResolveSpell(D.EATING)

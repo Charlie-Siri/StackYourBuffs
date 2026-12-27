@@ -7,6 +7,7 @@
 -- combat: the row only rebuilds out of combat; timers keep counting.
 local addonName, ns = ...
 local log = ns.Logger("Display")
+local L = ns.L
 local D = ns.Data
 
 local Disp = { buttons = {}, shown = {} }
@@ -43,15 +44,15 @@ if mover.SetBackdrop then
 end
 local moverText = mover:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 moverText:SetPoint("CENTER")
-moverText:SetText("Stack Your Buffs: drag to move, /syb lock when done")
+moverText:SetText(L["Stack Your Buffs: drag to move, /syb lock when done"])
 ---------------------------------------------------------------------------
 -- Moving the rows: drag the blue box in move mode, or hold the drag key (Alt by default) and drag any icon.
 -- Both rows move together (the ask row hangs under this one). Not in combat: the icons are secure buttons.
 ---------------------------------------------------------------------------
 Disp.DRAG_KEYS = {
-    ALT = { label = "Alt", prefix = "alt-", down = function() return IsAltKeyDown and IsAltKeyDown() end },
-    CTRL = { label = "Ctrl", prefix = "ctrl-", down = function() return IsControlKeyDown and IsControlKeyDown() end },
-    SHIFT = { label = "Shift", prefix = "shift-", down = function() return IsShiftKeyDown and IsShiftKeyDown() end },
+    ALT = { label = L["Alt"], prefix = "alt-", down = function() return IsAltKeyDown and IsAltKeyDown() end },
+    CTRL = { label = L["Ctrl"], prefix = "ctrl-", down = function() return IsControlKeyDown and IsControlKeyDown() end },
+    SHIFT = { label = L["Shift"], prefix = "shift-", down = function() return IsShiftKeyDown and IsShiftKeyDown() end },
 }
 
 -- The drag key's settings entry, or nil when dragging icons is off.
@@ -77,7 +78,7 @@ function Disp.StartDrag()
     if ns.InLockdown() then
         if GetTime() - combatWarned > 10 then
             combatWarned = GetTime()
-            ns.Print("The rows can't be moved in combat.")
+            ns.Print(L["The rows can't be moved in combat."])
         end
         return
     end
@@ -103,22 +104,23 @@ local function ActionText(rec)
     if rec.frozen then return nil end
     local e = rec.entry
     if rec.cast then
-        local on = rec.unit and rec.unit ~= "player" and rec.who and (" on " .. rec.who) or ""
-        return ("cast %s%s"):format(rec.cast.localName or rec.cast.name, on)
+        local name = rec.cast.localName or rec.cast.name
+        if rec.unit and rec.unit ~= "player" and rec.who then return (L["cast %s on %s"]):format(name, rec.who) end
+        return (L["cast %s"]):format(name)
     end
     if rec.use then
         if e.kind == "food" then
-            return ("eat %s (x%d)%s"):format(rec.use.name, rec.use.count or 1, rec.use.xp and ", +5% kill XP" or "")
+            return (L["eat %s (x%d)%s"]):format(rec.use.name, rec.use.count or 1, rec.use.xp and L[", +5% kill XP"] or "")
         elseif e.kind == "bedroll" then
-            return "unroll the Cozy Sleeping Bag (15 s), then lie on it: +1 stack per minute, 3/3 in 3 min"
+            return L["unroll the Cozy Sleeping Bag (15 s), then lie on it: +1 stack per minute, 3/3 in 3 min"]
         elseif e.kind == "itembuff" then
-            return e.action or ("use the %s"):format(e.label)
+            return e.action or (L["use the %s"]):format(e.label)
         elseif e.kind == "flask" then
-            return ("drink %s (x%d): %s for 2 h, kept through death"):format(rec.use.name, rec.use.count or 1,
+            return (L["drink %s (x%d): %s for 2 h, kept through death"]):format(rec.use.name, rec.use.count or 1,
                 rec.use.what or "")
         else
-            return ("apply %s (x%d) to your %s"):format(rec.use.name, rec.use.count or 1,
-                rec.use.slot == 17 and "off hand" or "main hand")
+            return (rec.use.slot == 17 and L["apply %s (x%d) to your off hand"] or L["apply %s (x%d) to your main hand"]):format(
+                rec.use.name, rec.use.count or 1)
         end
     end
 end
@@ -126,20 +128,20 @@ end
 local function StateLine(rec, now)
     local remaining = rec.expires and (rec.expires - now)
     if rec.state == "low" then
-        return ("%d/3 stacks (+%d%% XP), %s left. Lie on a bag to reach 3/3."):format(rec.stacks, rec.stacks,
+        return (L["%d/3 stacks (+%d%% XP), %s left. Lie on a bag to reach 3/3."]):format(rec.stacks, rec.stacks,
             ns.Clock(remaining)), 0.5, 0.75, 1
     elseif rec.state == "missing" then
-        if rec.lostAt then return "Fell off.", 1, 0.3, 0.3 end
-        if rec.entry.kind == "food" and not rec.use then return "Not Well Fed, and no Well Fed food in your bags.", 1, 0.3, 0.3 end
-        if rec.entry.kind == "flask" and not rec.use then return "No flask on you, and none in your bags.", 1, 0.3, 0.3 end
-        if rec.entry.kind == "poison" and not rec.use then return "No oil on your weapon, and none in your bags.", 1, 0.3, 0.3 end
+        if rec.lostAt then return L["Fell off."], 1, 0.3, 0.3 end
+        if rec.entry.kind == "food" and not rec.use then return L["Not Well Fed, and no Well Fed food in your bags."], 1, 0.3, 0.3 end
+        if rec.entry.kind == "flask" and not rec.use then return L["No flask on you, and none in your bags."], 1, 0.3, 0.3 end
+        if rec.entry.kind == "poison" and not rec.use then return L["No oil on your weapon, and none in your bags."], 1, 0.3, 0.3 end
         if rec.entry.kind == "trinket" then
-            return ((rec.trinkets and #rec.trinkets > 1) and "Both your trinkets give no stats." or "This trinket gives no stats."), 1, 0.3, 0.3
+            return ((rec.trinkets and #rec.trinkets > 1) and L["Both your trinkets give no stats."] or L["This trinket gives no stats."]), 1, 0.3, 0.3
         end
-        return "Missing.", 1, 0.3, 0.3
+        return L["Missing."], 1, 0.3, 0.3
     elseif remaining then
         local stacks = rec.stacks and (" (%d/3)"):format(rec.stacks) or ""
-        return ("Ends in %s%s%s."):format(rec.frozen and "about " or "", ns.Clock(remaining), stacks),
+        return (rec.frozen and L["Ends in about %s%s."] or L["Ends in %s%s."]):format(ns.Clock(remaining), stacks),
             unpack(COLORS[rec.state] or COLORS.soon)
     end
     return rec.state, 1, 1, 1
@@ -157,66 +159,66 @@ local function ShowTooltip(button)
     if rec.tanks then
         local list = {}
         for _, t in ipairs(rec.tanks) do list[#list + 1] = t.why and ("%s (%s)"):format(tostring(t.name), t.why) or tostring(t.name) end
-        GameTooltip:AddLine(("For the tank%s: %s."):format(#list > 1 and "s" or "", table.concat(list, "; ")), 0.7, 0.85, 1, true)
+        GameTooltip:AddLine((#list > 1 and L["For the tanks: %s."] or L["For the tank: %s."]):format(table.concat(list, "; ")), 0.7, 0.85, 1, true)
     elseif rec.entry.targets == "mana" and rec.targets then
-        GameTooltip:AddLine("For mana users in your group (healers first).", 0.7, 0.85, 1, true)
+        GameTooltip:AddLine(L["For mana users in your group (healers first)."], 0.7, 0.85, 1, true)
     end
     if rec.targets and #rec.targets > 1 then
         local others = {}
         for i = 2, #rec.targets do
             local t = rec.targets[i]
-            others[#others + 1] = ("%s (%s)"):format(tostring(t.who), t.state == "missing" and "missing" or ns.Clock((t.remaining or 0)))
+            others[#others + 1] = ("%s (%s)"):format(tostring(t.who), t.state == "missing" and L["missing"] or ns.Clock((t.remaining or 0)))
         end
-        GameTooltip:AddLine("Next: " .. table.concat(others, ", "), 0.8, 0.8, 0.8, true)
+        GameTooltip:AddLine((L["Next: %s"]):format(table.concat(others, ", ")), 0.8, 0.8, 0.8, true)
     end
     if rec.frozen then
-        GameTooltip:AddLine("Buffs can't be read right now (" .. tostring(ns.Rules.frozenWhy or "?") ..
-            "): this is the last known state.", 0.7, 0.7, 0.7, true)
+        GameTooltip:AddLine((L["Buffs can't be read right now (%s): this is the last known state."]):format(tostring(ns.Rules.frozenWhy or "?")),
+             0.7, 0.7, 0.7, true)
     end
     if rec.entry.kind == "food" and rec.use and rec.use.xp then
-        GameTooltip:AddLine("Nutritious food: +5% XP from kills while Well Fed.", 0.5, 1, 0.5, true)
+        GameTooltip:AddLine(L["Nutritious food: +5% XP from kills while Well Fed."], 0.5, 1, 0.5, true)
     end
     -- what to bring: the flask for your raid role, Mana Oil for healers
     if rec.entry.kind == "flask" and rec.want and not (rec.use and rec.use.item == rec.want.item) then
-        GameTooltip:AddLine(("%s drink %s (%s)."):format(ns.Data.ROLE_TEXT[rec.role] or "You", rec.want.name,
+        GameTooltip:AddLine((L["%s drink %s (%s)."]):format(ns.Data.ROLE_TEXT[rec.role] or L["You"], rec.want.name,
             rec.want.what), 0.5, 1, 0.5, true)
     end
     if rec.trinkets then
         for _, t in ipairs(rec.trinkets) do
-            GameTooltip:AddLine(("%s (trinket %d)%s"):format(t.name, t.slot - 12, t.what and (": " .. t.what) or ""),
+            GameTooltip:AddLine((L["%s (trinket %d)%s"]):format(t.name, t.slot - 12, t.what and (": " .. t.what) or ""),
                 1, 1, 1, true)
         end
-        GameTooltip:AddLine("Swap it for a raid trinket before the pull (character window).", 0.5, 1, 0.5, true)
-        GameTooltip:AddLine("Not a mistake? /syb trinket 1 or 2 stops this warning for that trinket.", 0.7, 0.7, 0.7, true)
+        GameTooltip:AddLine(L["Swap it for a raid trinket before the pull (character window)."], 0.5, 1, 0.5, true)
+        GameTooltip:AddLine(L["Not a mistake? /syb trinket 1 or 2 stops this warning for that trinket."], 0.7, 0.7, 0.7, true)
     end
     if rec.betterOil then
         local o = rec.betterOil
-        GameTooltip:AddLine(rec.use and ("Healing? %s (%s) does more for your mana than %s."):format(o.name, o.what, rec.use.name)
-            or ("Healers: bring %s (%s)."):format(o.name, o.what), 0.5, 1, 0.5, true)
+        GameTooltip:AddLine(rec.use and (L["Healing? %s (%s) does more for your mana than %s."]):format(o.name, o.what, rec.use.name)
+            or (L["Healers: bring %s (%s)."]):format(o.name, o.what), 0.5, 1, 0.5, true)
     end
     local action = ActionText(rec)
     if action then
-        GameTooltip:AddLine("Left-click: " .. action .. ".", 0.2, 1, 0.2, true)
+        GameTooltip:AddLine((L["Left-click: %s."]):format(action), 0.2, 1, 0.2, true)
         if ns.Yes(IsMounted) and (rec.entry.kind == "bedroll" or rec.entry.kind == "food") then
-            GameTooltip:AddLine("Dismount first.", 1, 0.5, 0.2)
+            GameTooltip:AddLine(L["Dismount first."], 1, 0.5, 0.2)
         end
         if rec.entry.kind == "bedroll" and ns.Yes(IsResting) then
-            GameTooltip:AddLine("The bag can't be unrolled in inns and cities.", 1, 0.5, 0.2, true)
+            GameTooltip:AddLine(L["The bag can't be unrolled in inns and cities."], 1, 0.5, 0.2, true)
         end
     elseif rec.entry.kind == "bedroll" and not rec.frozen then
         if rec.use and rec.use.cooldown and rec.use.cooldown > 0 then
-            GameTooltip:AddLine(("Your bag is ready again in %s."):format(ns.Clock(rec.use.cooldown)), 0.8, 0.8, 0.8)
+            GameTooltip:AddLine((L["Your bag is ready again in %s."]):format(ns.Clock(rec.use.cooldown)), 0.8, 0.8, 0.8)
         else
-            GameTooltip:AddLine("You have no Cozy Sleeping Bag: ask your group to unroll one.", 0.8, 0.8, 0.8, true)
+            GameTooltip:AddLine(L["You have no Cozy Sleeping Bag: ask your group to unroll one."], 0.8, 0.8, 0.8, true)
         end
     elseif rec.entry.kind == "itembuff" and not rec.frozen and rec.use and rec.use.cooldown and rec.use.cooldown > 0 then
-        GameTooltip:AddLine(("The %s is ready again in %s."):format(rec.entry.label, ns.Clock(rec.use.cooldown)), 0.8, 0.8, 0.8)
+        GameTooltip:AddLine((L["The %s is ready again in %s."]):format(rec.entry.label, ns.Clock(rec.use.cooldown)), 0.8, 0.8, 0.8)
     elseif rec.entry.kind == "other" then
-        GameTooltip:AddLine("Watched buff: refresh it yourself (/syb options to change how it's watched).", 0.8, 0.8, 0.8, true)
+        GameTooltip:AddLine(L["Watched buff: refresh it yourself (/syb options to change how it's watched)."], 0.8, 0.8, 0.8, true)
     end
-    GameTooltip:AddLine("Right-click: snooze 10 min. Shift+right-click: hide until the buff is back.", 0.6, 0.6, 0.6, true)
+    GameTooltip:AddLine(L["Right-click: snooze 10 min. Shift+right-click: hide until the buff is back."], 0.6, 0.6, 0.6, true)
     local dragKey = Disp.DragKey()
-    if dragKey then GameTooltip:AddLine(dragKey.label .. "+drag: move the rows.", 0.6, 0.6, 0.6, true) end
+    if dragKey then GameTooltip:AddLine((L["%s+drag: move the rows."]):format(dragKey.label), 0.6, 0.6, 0.6, true) end
     GameTooltip:Show()
 end
 
@@ -279,9 +281,9 @@ local function CreateButton(i)
                 log.info("Clicked %s (%s): %s", rec.key, rec.state, tostring(ActionText(rec) or "no action"))
                 if not ActionText(rec) and not ns.InLockdown() then
                     if rec.frozen then
-                        ns.Print("Buffs can't be read here (%s); nothing to do from the icon.", tostring(ns.Rules.frozenWhy))
+                        ns.Print(L["Buffs can't be read here (%s); nothing to do from the icon."], tostring(ns.Rules.frozenWhy))
                     elseif rec.entry.kind == "food" then
-                        ns.Print("No Well Fed food in your bags. Cook or buy some: nutritious food gives +5% kill XP.")
+                        ns.Print(L["No Well Fed food in your bags. Cook or buy some: nutritious food gives +5% kill XP."])
                     end
                 end
                 ns.After(1, "clickRefresh", function() ns.Auras.Changed("click") end)
@@ -351,17 +353,17 @@ local function Paint(b, rec, now)
     local text
     if rec.state == "missing" then
         local e = rec.entry
-        text = rec.lostAt and "GONE" or (e.kind == "food" and (rec.use and "EAT" or "NO FOOD"))
-            or (e.kind == "flask" and (rec.use and "DRINK" or "NO FLASK"))
-            or (e.kind == "poison" and not rec.use and "NO OIL")
-            or (e.kind == "trinket" and "SWAP")
-            or (e.kind == "bedroll" and "UNROLL") or (e.verb and rec.use and e.verb) or (rec.cast and "CAST") or (rec.use and "APPLY") or "MISSING"
+        text = rec.lostAt and L["GONE"] or (e.kind == "food" and (rec.use and L["EAT"] or L["NO FOOD"]))
+            or (e.kind == "flask" and (rec.use and L["DRINK"] or L["NO FLASK"]))
+            or (e.kind == "poison" and not rec.use and L["NO OIL"])
+            or (e.kind == "trinket" and L["SWAP"])
+            or (e.kind == "bedroll" and L["UNROLL"]) or (e.verb and rec.use and e.verb) or (rec.cast and L["CAST"]) or (rec.use and L["APPLY"]) or L["MISSING"]
     elseif remaining then
         text = ns.Short(remaining)
     end
     -- a group buff for someone else: their name instead of CAST / the timer
     if rec.unit and rec.unit ~= "player" and rec.who then
-        text = (rec.who):sub(1, 9) .. (rec.state ~= "missing" and remaining and (" " .. ns.Short(remaining)) or "")
+        text = ns.Cut(rec.who, 9) .. (rec.state ~= "missing" and remaining and (" " .. ns.Short(remaining)) or "")
     end
     b.text:SetText(text or "")
     b.text:SetTextColor(c[1], c[2], c[3])
@@ -450,7 +452,7 @@ function Disp.Repaint()
         if b:IsShown() and b.rec then Paint(b, b.rec, now) end
     end
     local frozen = ns.Rules.frozen and #ns.Rules.reminders > 0
-    frozenText:SetText(frozen and ("buffs can't be read: " .. tostring(ns.Rules.frozenWhy)) or "")
+    frozenText:SetText(frozen and (L["buffs can't be read: %s"]):format(tostring(ns.Rules.frozenWhy)) or "")
     pcall(holder.SetAlpha, holder, frozen and 0.6 or 1)
 end
 
@@ -474,25 +476,25 @@ end)
 -- Test preview and move mode
 ---------------------------------------------------------------------------
 ns.Listen("TEST", function()
-    if ns.InLockdown() then return ns.Print("Not in combat.") end
+    if ns.InLockdown() then return ns.Print(L["Not in combat."]) end
     local now = GetTime()
     local B = D.BEDROLL
     local food = D.byKey.FOOD
     local list = {
         { key = "TEST1", entry = D.byKey.BEDROLL, state = "final", expires = now + 170, duration = B.duration, stacks = 3,
-          icon = B.icon, buffName = "Well-Rested", test = true },
-        { key = "TEST2", entry = food, state = "missing", icon = 133971, buffName = "Well Fed", test = true,
-          use = { item = 0, name = "Roasted Boar Meat", count = 12, xp = true } },
+          icon = B.icon, buffName = B.localName, test = true },
+        { key = "TEST2", entry = food, state = "missing", icon = 133971, buffName = D.WELL_FED.localName, test = true,
+          use = { item = 0, name = L["Roasted Boar Meat"], count = 12, xp = true } },
         { key = "TEST3", entry = D.byKey.BEDROLL, state = "low", expires = now + 6000, duration = B.duration, stacks = 1,
-          icon = B.icon, buffName = "Well-Rested", test = true },
+          icon = B.icon, buffName = B.localName, test = true },
         { key = "TEST4", entry = food, state = "soon", expires = now + 150, duration = 900, icon = D.WELL_FED.icon,
-          buffName = "Well Fed", test = true },
-        { key = "TEST5", entry = { kind = "spell", label = "Class buff" }, state = "missing", icon = 135932,
-          buffName = "Arcane Intellect", test = true, cast = { name = "Arcane Intellect" } },
+          buffName = D.WELL_FED.localName, test = true },
+        { key = "TEST5", entry = { kind = "spell", label = L["Class buff"] }, state = "missing", icon = 135932,
+          buffName = D.byKey.MAGE_INTELLECT.label, test = true, cast = { name = D.byKey.MAGE_INTELLECT.label } },
     }
     testUntil = now + 20
     Apply(list)
-    ns.Print("Preview for 20 s: final warning, food to eat, bedroll below 3/3, expiring soon, missing class buff. Clicks do nothing in the preview.")
+    ns.Print(L["Preview for 20 s: final warning, food to eat, bedroll below 3/3, expiring soon, missing class buff. Clicks do nothing in the preview."])
     ns.Fire("TEST_ASK")
     ns.After(20.1, "testEnd", function()
         testUntil = 0
@@ -501,14 +503,14 @@ ns.Listen("TEST", function()
 end)
 
 ns.Listen("SET_LOCKED", function(locked)
-    if ns.InLockdown() then return ns.Print("Not in combat.") end
+    if ns.InLockdown() then return ns.Print(L["Not in combat."]) end
     ns.db.settings.locked = locked
     if locked then mover:Hide() else mover:Show() end
     Apply(ns.Rules.reminders)
     ns.Fire("ASK_LOCKED", locked)
     local dragKey = Disp.DragKey()
-    ns.Print(locked and "Rows locked." or ("Drag the blue boxes to move the rows. /syb lock when done.%s")
-        :format(dragKey and (" Any time: " .. dragKey.label .. "+drag an icon.") or ""))
+    ns.Print(locked and L["Rows locked."] or L["Drag the blue boxes to move the rows. /syb lock when done."]
+        .. (dragKey and (L[" Any time: %s+drag an icon."]):format(dragKey.label) or ""))
 end)
 
 ns.Listen("LAYOUT", Disp.ApplyLayout)
